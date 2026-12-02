@@ -2,6 +2,10 @@
 
 ## v2.68
 
+- **Carpetas de task con la convención del 2026-12-02 (`Comp`, `DMP`, `3D/...`): revisión del pack.** La migración del `.ini` viejo del Media Manager ya compara los destinos sin distinguir mayúsculas (`_normalize_legacy_path`), así que `Comp/0_assets` y `comp/0_assets` caen en la misma location; queda dicho en el comentario de `LEGACY_EQUIVALENTS` y fijado en `tests/test_media_manager_config.py`. Las locations de fábrica usan comodines (`../*publish*`), que encuentran también `3_publish`. Los presets de Write (`../2_prerenders`, `../3_review`, `../4_publish`) no cambian: son de scripts de comp, roto y cleanup, que conservan las cinco subcarpetas.
+
+[ MediaManager - Destinos viejos de Comp sin distinguir mayusculas ]
+
 - **Cancelar la ventana de Write Presets dejaba pasos de undo.** El preview del path crea un Write temporal, lo evalúa y lo borra, y lo hace de nuevo con cada cambio de Naming Segments o Folder Up Levels. Cada vez quedaba un paso «change write.file» en el historial: después de cancelar con Escape, sin haber aplicado nada, había que hacer varios undo antes de llegar al cambio real. `evaluate_file_pattern` apaga el undo mientras dura y lo deja como estaba. Write Presets v2.88.
 
 [ WritePresets - El preview del path no deja pasos de undo ]

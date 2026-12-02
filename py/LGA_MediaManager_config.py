@@ -226,7 +226,10 @@ RESERVED_SHORTCUTS = ("G", "R", "L", "C", "D")
 # Los tres destinos que traia el .ini historico, mapeados a la location de
 # fabrica que los reemplaza. Se comparan por la ruta vieja normalizada porque
 # son valores conocidos y fijos, no texto libre: asi al usuario que nunca los
-# toco no se le duplican las tres filas.
+# toco no se le duplican las tres filas. Las claves van en minuscula porque
+# _normalize_legacy_path() pasa la ruta a minuscula antes de buscarla: un .ini
+# con "Comp/0_assets" (la carpeta de task con la que se crean los shots) y uno
+# con "comp/0_assets" caen en la misma location.
 LEGACY_EQUIVALENTS = {
     "_input": "Input",
     "comp/0_assets": "Assets",
