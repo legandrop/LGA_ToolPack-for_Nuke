@@ -12,6 +12,7 @@ platforms: [win, mac]
 
 ## v2.68
 - [new] Show Flow Notes, Show in Flow y Download del Media Manager funcionan con ShotSync. Si todavía usás PipeSync, siguen andando igual.
+- [new] Con ShotSync, los artistas también pueden usar Add Comment en Show Flow Notes, en los shots que tienen asignados. La nota es siempre interna.
 - [improved] Show Flow Notes muestra también las respuestas de cada comentario, y el título de la ventana dice de qué app salen los datos.
 - [fixed] Cancelar la ventana de Write Presets ya no deja pasos en el historial de undo: el primer undo deshace lo último que hiciste en Nuke.
 - [fixed] En Write Presets, Naming Segments ya no mete la extensión del archivo original en el nombre del render, así podés incluir el último bloque del nombre sin que aparezca, por ejemplo, un ".mov" en el medio.

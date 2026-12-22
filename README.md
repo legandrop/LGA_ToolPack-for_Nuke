@@ -237,7 +237,8 @@ For Flow login, fill in the information in the ToolPack settings; ShotSync proje
 
 Shows in a window the shot information and the comments/versions of the corresponding task, taking the shot from the selected Read node or the current Nuke script.<br>
 If the script name includes `_roto_` or `_cleanup_`, it uses that task. Otherwise it looks for the comp task by default.<br>
-This tool reads the local SQLite database of ShotSync or PipeSync dynamically according to the active project. Outside that environment it has no data to query.
+This tool reads the local SQLite database of ShotSync or PipeSync dynamically according to the active project. Outside that environment it has no data to query.<br>
+With ShotSync, `Add Comment` sends an internal note, with optional images, to a version. Artists can comment on the shots assigned to them.
 <br><br>
 <img src="Doc_Media/show_flow_notes_shortcut.svg" alt="Show Flow Notes shortcut" width="265" height="43">
 

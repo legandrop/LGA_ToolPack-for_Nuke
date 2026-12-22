@@ -39,17 +39,14 @@ import LGA_MediaManager_download as apps
 STUDIO = "studio"
 CLIENT = "client"
 
-# Quien puede comentar desde el pack en ShotSync.
-REVIEWER_ROLES = frozenset(
-    {"reviewer", "reviewer3d", "master", "producer", "coordinator"}
-)
-
 # `--context` manda de verdad recien desde esta version. Antes, ShotSync.exe
 # acepta `--context client` y corre igual en Studio.
 CONTEXT_VERSION = (1, 110)
 
 _SESSION_TTL_SEC = 60.0
 _session_cache = {}
+# Shots donde el servidor ya dijo que la persona puede comentar.
+_open_shots = set()
 
 # Que app, que base y como se la ejecuta. `spec` es la ficha de la edicion;
 # `app`, la instalacion. `command` es el binario (en macOS, el de adentro del
@@ -66,6 +63,18 @@ class BridgeError(RuntimeError):
     def __init__(self, message, sources=()):
         super(BridgeError, self).__init__(message)
         self.sources = tuple(sources)
+
+
+class RequestRejected(BridgeError):
+    """La app contesto que no. `code` es su error_code."""
+
+    def __init__(self, message, code=""):
+        super(RequestRejected, self).__init__(message)
+        self.code = code
+
+
+class ShotNotAllowed(BridgeError):
+    """La persona no puede comentar en este shot."""
 
 
 class NoLocalData(BridgeError):
@@ -89,6 +98,7 @@ def uses_cli(source):
 def reset_cache():
     """Olvida las sesiones consultadas. Para las pruebas."""
     _session_cache.clear()
+    _open_shots.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +442,9 @@ def _checked(source, answer):
     code = str(answer.get("error_code") or "")
     if code and code not in detail:
         detail += " (%s)" % code
-    raise BridgeError("%s rejected the request:\n%s" % (label(source), detail))
+    raise RequestRejected(
+        "%s rejected the request:\n%s" % (label(source), detail), code
+    )
 
 
 def run_command(source, action, payload, idempotency_key="", run=None):
@@ -449,6 +461,39 @@ def run_command(source, action, payload, idempotency_key="", run=None):
         return _checked(source, _call(source, arguments, 100, run))
     finally:
         os.unlink(payload_path)
+
+
+def shot_not_allowed(source):
+    """El aviso de que ese shot no es de la persona."""
+    name = label(source)
+    return ShotNotAllowed(
+        "%s does not let you comment on this shot.\n"
+        "Artists can comment only on the shots assigned to them.\n"
+        "If it was just assigned to you in %s, try again." % (name, name)
+    )
+
+
+def check_shot(source, shot_id, run=None):
+    """
+    Levanta ShotNotAllowed si el servidor no deja comentar en este shot.
+
+    Pide la lista de versiones del shot, que solo lee y pasa por el mismo
+    control que una nota nueva. Asi la regla (quien, y en que shots) es la del
+    servidor y no una copia. Cualquier otra falla no dice nada del permiso: se
+    deja pasar, y la explica el envio.
+    """
+    key = (source.command, source.spec.edition, int(shot_id))
+    if key in _open_shots:
+        return
+    try:
+        run_command(source, "version.list_for_task", {"shot_id": int(shot_id)}, run=run)
+    except RequestRejected as error:
+        if error.code == "forbidden":
+            raise shot_not_allowed(source)
+        return
+    except BridgeError:
+        return
+    _open_shots.add(key)
 
 
 def upload_attachment(source, project_id, file_path, run=None):
@@ -506,49 +551,7 @@ def current_user(source):
 
 
 def _split_roles(raw):
-    text = str(raw or "").strip()
-    try:
-        values = json.loads(text) if text.startswith("[") else text.split(",")
-    except ValueError:
-        values = []
-    return {str(value).strip().lower() for value in values if str(value).strip()}
-
-
-def local_roles(source):
-    """
-    Los roles de la persona segun `flow_users`, sin ejecutar la app. ShotSync
-    los guarda en `roles_json` y ShotPipe en `roles`.
-    """
-    user = current_user(source)
-    stats = os.path.join(os.path.dirname(source.db_path), "pipesync_stats.db")
-    if not os.path.isfile(stats):
-        return set()
-    try:
-        conn = _connect_read_only(stats)
-        try:
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(flow_users)")}
-            column = next((c for c in ("roles_json", "roles") if c in columns), "")
-            if not column:
-                return set()
-            for field, value in (
-                ("user_id", user.get("user_id")),
-                ("email", user.get("user_login")),
-                ("login", user.get("user_login")),
-            ):
-                if not value or field not in columns:
-                    continue
-                row = conn.execute(
-                    "SELECT %s FROM flow_users WHERE LOWER(CAST(%s AS TEXT)) = LOWER(?) "
-                    "LIMIT 1" % (column, field),
-                    (str(value),),
-                ).fetchone()
-                if row is not None:
-                    return _split_roles(row[0])
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        pass
-    return set()
+    return {role.strip().lower() for role in str(raw or "").split(",") if role.strip()}
 
 
 def flow_section(source, system=None, env=None, home=None):
@@ -558,17 +561,18 @@ def flow_section(source, system=None, env=None, home=None):
     return section if isinstance(section, dict) else {}
 
 
-def is_reviewer(source, session=None, system=None, env=None, home=None):
+def can_comment(source, system=None, env=None, home=None):
     """
-    Si la persona puede comentar. Sin `session` responde solo con lo que hay
-    en disco: se llama al abrir la ventana y no puede esperar a la app.
+    Si se le ofrece Add Comment. Con ShotSync, siempre: que shots puede
+    comentar cada uno lo contesta el servidor (`check_shot`). Con PipeSync,
+    solo a un Reviewer.
     """
-    if not uses_cli(source):
-        raw = flow_section(source, system, env, home).get("SpecialRoles", "")
-        roles = _split_roles(",".join(raw) if isinstance(raw, (list, tuple)) else raw)
-        return "reviewer" in roles
-    roles = {str(role).strip().lower() for role in (session or {}).get("roles") or []}
-    return bool((roles | local_roles(source)) & REVIEWER_ROLES)
+    if uses_cli(source):
+        return True
+    raw = flow_section(source, system, env, home).get("SpecialRoles", "")
+    return "reviewer" in _split_roles(
+        ",".join(raw) if isinstance(raw, (list, tuple)) else raw
+    )
 
 
 # ---------------------------------------------------------------------------

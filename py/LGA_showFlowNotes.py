@@ -18,7 +18,8 @@ ____________________________________________________________________
   v1.10: Funciona con ShotSync: LGA_ShotSync_Bridge decide de que app y de
          que edicion (Studio o Client) sale el proyecto, sin rutas fijas, y
          el titulo de la ventana dice cual es. Muestra las respuestas de
-         cada nota y no repite adjuntos.
+         cada nota y no repite adjuntos. Con ShotSync, Add Comment aparece
+         para todos y avisa al abrirse si el shot no es de la persona.
   v1.09: Se elimina el desvio al Shot Info del Playlist Panel de HieroTools,
          copiado de LGA_NKS_Flow_Shot_info: nadie lo llamaba, importaba un
          modulo de otro repo y ese panel ya no existe.
@@ -1450,6 +1451,30 @@ class AddCommentWorker(_QThreadBase):
             self.failed.emit(str(exc))
 
 
+class ShotCheckWorker(_QThreadBase):
+    """Pregunta, con el dialogo ya abierto, si la persona puede comentar en el shot."""
+
+    refused = Signal(str)
+    # El dialogo se puede cerrar antes de la respuesta: el hilo no es suyo.
+    _alive = set()
+
+    def __init__(self, source, shot_id):
+        super(ShotCheckWorker, self).__init__()
+        self.source = source
+        self.shot_id = shot_id
+        self._alive.add(self)
+        self.finished.connect(self._forget)
+
+    def _forget(self):
+        self._alive.discard(self)
+
+    def run(self):
+        try:
+            ShotSyncBridge.check_shot(self.source, self.shot_id)
+        except ShotSyncBridge.ShotNotAllowed as exc:
+            self.refused.emit(str(exc))
+
+
 class AddCommentDialog(_QDialogBase):
     comment_added = Signal()
 
@@ -1463,6 +1488,17 @@ class AddCommentDialog(_QDialogBase):
         self.attachment_paths = []
         self.worker = None
         self._build_ui()
+        if ShotSyncBridge.uses_cli(source) and version.get("shot_sg_id"):
+            self.shot_check = ShotCheckWorker(source, version["shot_sg_id"])
+            self.shot_check.refused.connect(self.on_refused)
+            self.shot_check.start()
+
+    def on_refused(self, message):
+        # Con el envio en curso, el aviso lo da el envio.
+        if not self.isVisible() or self.worker is not None:
+            return
+        show_warning(self, "Add Comment", message)
+        self.reject()
 
     def _build_ui(self):
         self.setWindowTitle("Add Comment")
@@ -1623,11 +1659,11 @@ class GUIWindow(_QWidgetBase):
         super(GUIWindow, self).__init__(parent)
         self.hiero_ops = hiero_ops
         self.source = hiero_ops.sg_manager.source
-        self.is_reviewer = False
+        self.can_comment = False
         try:
             # Solo lee del disco: la ventana no espera a que la app responda.
-            self.is_reviewer = AddCommentHelper is not None and (
-                ShotSyncBridge.is_reviewer(self.source)
+            self.can_comment = AddCommentHelper is not None and (
+                ShotSyncBridge.can_comment(self.source)
             )
         except Exception as exc:
             debug_print("No se pudo leer roles Reviewer:", str(exc), level="warning")
@@ -1734,7 +1770,7 @@ class GUIWindow(_QWidgetBase):
         hl.addWidget(info_label)
         hl.addStretch(1)
 
-        if self.is_reviewer:
+        if self.can_comment:
             add_button = QPushButton("Add Comment")
             add_button.setObjectName("flowVersionAddCommentButton")
             add_button.setFixedHeight(24)

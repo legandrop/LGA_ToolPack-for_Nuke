@@ -237,7 +237,8 @@ Para el login en Flow completar la información en los settings del ToolPack; lo
 
 Muestra en una ventana la información del shot y los comentarios/versiones de la task correspondiente, tomando el shot desde el Read seleccionado o del script actual de Nuke.<br>
 Si el nombre del script incluye `_roto_` o `_cleanup_`, usa esa task. Si no, busca la task comp por defecto.<br>
-Esta herramienta lee dinámicamente la DB local de ShotSync o PipeSync según el proyecto activo. Fuera de ese entorno no tiene datos para consultar.
+Esta herramienta lee dinámicamente la DB local de ShotSync o PipeSync según el proyecto activo. Fuera de ese entorno no tiene datos para consultar.<br>
+Con ShotSync, `Add Comment` manda una nota interna a una versión, con imágenes si hace falta. Los artistas pueden comentar en los shots que tienen asignados.
 <br><br>
 <img src="Doc_Media/show_flow_notes_shortcut.svg" alt="Show Flow Notes shortcut" width="265" height="43">
 

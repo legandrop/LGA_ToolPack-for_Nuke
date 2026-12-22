@@ -10,8 +10,9 @@ ____________________________________________________________________
   v1.10: Recibe de que app y de que edicion sale el shot (`Source` de
          LGA_ShotSync_Bridge) y manda ahi: por la linea de comandos de
          ShotSync, o a Flow con las credenciales del perfil de PipeSync de
-         ESA edicion. No vuelve a decidirlo por su cuenta. Si el sync ya
-         trajo la nota, no la repite. Desde aca lleva la version de
+         ESA edicion. No vuelve a decidirlo por su cuenta. En ShotSync
+         comenta quien el servidor deje: un artista, en sus shots. La nota
+         es siempre interna. Si el sync ya trajo la nota, no la repite. Desde aca lleva la version de
          LGA_showFlowNotes.
   v1.02: Agrega trazas de diagnostico para imports, lectura de config y envio.
   v1.01: Usa SecureConfig_Reader local del ToolPack para no depender de
@@ -176,6 +177,9 @@ def add_comment_to_shotsync(
         raise ValueError("El comentario esta vacio.")
     if not project_id or not version_sg_id:
         raise ValueError("Faltan project_id o version_sg_id para crear la nota.")
+    # El permiso se decide por shot: una nota sin shot_id no se manda.
+    if parent_note_id is None and not shot_id:
+        raise ValueError("Falta shot_id para crear la nota.")
 
     def progress(percent, message):
         if progress_callback:
@@ -187,6 +191,7 @@ def add_comment_to_shotsync(
         "project_id": int(project_id),
         "version_id": int(version_sg_id),
         "content": content,
+        # Siempre interna, la mande quien la mande.
         "client_visible": False,
     }
     if parent_note_id is not None:
@@ -194,8 +199,7 @@ def add_comment_to_shotsync(
         payload["parent_note_id"] = int(parent_note_id)
     else:
         action = "note.create"
-        if shot_id:
-            payload["shot_id"] = int(shot_id)
+        payload["shot_id"] = int(shot_id)
         if task_id:
             payload["task_id"] = int(task_id)
 
@@ -214,9 +218,14 @@ def add_comment_to_shotsync(
         payload["attachments"] = uploaded
 
     progress(85, f"Creando nota en {name}...")
-    answer = bridge.run_command(
-        source, action, payload, idempotency_key=request_key, run=run
-    )
+    try:
+        answer = bridge.run_command(
+            source, action, payload, idempotency_key=request_key, run=run
+        )
+    except bridge.RequestRejected as error:
+        if error.code == "forbidden":
+            raise bridge.shot_not_allowed(source)
+        raise
     data = answer.get("data") if isinstance(answer.get("data"), dict) else answer
     note_id = data.get("id")
     if not note_id:
@@ -415,7 +424,10 @@ def submit_comment(
         # Comprueba tambien que la app corra en la edicion pedida, antes de
         # mandar nada.
         session = bridge.require_session(source, run=run)
-    if not bridge.is_reviewer(source, session=session):
+        # Antes de subir adjuntos que quedarian sin nota.
+        if version.get("shot_sg_id"):
+            bridge.check_shot(source, version["shot_sg_id"], run=run)
+    elif not bridge.can_comment(source):
         _trace("submit_comment blocked: current user is not Reviewer")
         raise bridge.BridgeError("Only reviewers can send notes to %s." % name)
 

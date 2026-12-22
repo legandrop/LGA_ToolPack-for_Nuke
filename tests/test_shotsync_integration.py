@@ -284,11 +284,13 @@ class MacTests(Sandbox):
 class FakeCli:
     """Responde como ShotSync y anota lo que se le pidio."""
 
-    def __init__(self, context="studio", **session):
+    def __init__(self, context="studio", refused_shots=(), **session):
         self.session = dict({"ok": True, "has_session": True, "roles": ["reviewer"],
                              "backend_url": WEB + "/", "context": context}, **session)
         self.calls = []
         self.payloads = []
+        self.checked = []
+        self.refused_shots = refused_shots
         self.answer = {"ok": True, "data": {"id": 9123}}
 
     def __call__(self, command, timeout):
@@ -301,13 +303,23 @@ class FakeCli:
                       "content_type": "image/png", "data": {}}
         else:
             with open(command[command.index("--payload") + 1], encoding="utf-8") as stream:
-                self.payloads.append(json.load(stream))
-            answer = self.answer
+                payload = json.load(stream)
+            if "version.list_for_task" in command:
+                self.checked.append(payload)
+                answer = {"ok": True, "data": {"versions": []}}
+            else:
+                self.payloads.append(payload)
+                answer = self.answer
+            if payload.get("shot_id") in self.refused_shots:
+                answer = {"ok": False, "http_status": 403, "error_code": "forbidden",
+                          "error": "Shot sin tasks asignadas"}
         return types.SimpleNamespace(
             returncode=0, stderr="", stdout="una linea de log\n" + json.dumps(answer))
 
     def actions(self):
-        return [c[c.index("--cmd") + 1] for c in self.calls if "--cmd" in c]
+        """Lo que se pidio escribir: la consulta del permiso no cuenta."""
+        actions = [c[c.index("--cmd") + 1] for c in self.calls if "--cmd" in c]
+        return [a for a in actions if a != "version.list_for_task"]
 
 
 class AddCommentTests(Sandbox):
@@ -379,17 +391,82 @@ class AddCommentTests(Sandbox):
         text = self.assert_nothing_sent("ShotSync", FakeCli(has_session=False))
         self.assertIn("not signed in to ShotSync", text)
 
-    def test_artist_sends_nothing(self):
-        self.assert_nothing_sent("ShotSync", FakeCli(roles=["artist"]))
+    def test_who_can_comment_is_decided_by_the_server_and_not_by_the_roles(self):
+        self.install("ShotSync")
+        source = self.resolve()
+        for roles in (["artist"], ["reviewer"], ["un rol nuevo"], []):
+            with self.subTest(roles):
+                bridge.reset_cache()
+                cli = FakeCli(roles=roles)
+                add_comment.submit_comment(source, self.version_row(source), "Hola", run=cli)
+                self.assertEqual(cli.checked, [{"shot_id": 1002}])
+                self.assertEqual(cli.actions(), ["note.create"])
+                self.assertEqual(cli.payloads[0]["shot_id"], 1002)
+                self.assertIs(cli.payloads[0]["client_visible"], False)
+
+    def test_shot_of_someone_else_sends_nothing_and_says_why(self):
+        self.install("ShotSync")
+        source = self.resolve()
+        image = os.path.join(self.tmp.name, "f.png")
+        open(image, "wb").close()
+        cli = FakeCli(roles=["artist"], refused_shots=(1002,))
+        with self.assertRaises(bridge.ShotNotAllowed) as caught:
+            add_comment.submit_comment(
+                source, self.version_row(source), "Hola", [image], run=cli)
+        self.assertIn("only on the shots assigned to them", str(caught.exception))
+        self.assertEqual(cli.actions(), [])
+        self.assertFalse(any("--upload-file" in call for call in cli.calls))
+        self.assertEqual(self.notes(source), [])
+        # Un rechazo no se recuerda: lo pueden asignar un minuto despues.
+        cli.refused_shots = ()
+        add_comment.submit_comment(source, self.version_row(source), "Hola", run=cli)
+        self.assertEqual(cli.actions(), ["note.create"])
+
+    def test_shot_check_does_not_block_when_it_fails_for_another_reason(self):
+        self.install("ShotSync")
+        source = self.resolve()
+        cli = FakeCli()
+
+        def no_check(command, timeout):
+            if "version.list_for_task" in command:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return cli(command, timeout)
+
+        add_comment.submit_comment(source, self.version_row(source), "Hola", run=no_check)
+        self.assertEqual(cli.actions(), ["note.create"])
+
+    def test_note_without_shot_is_not_sent(self):
+        # El permiso se decide por shot.
+        self.install("ShotSync")
+        source = self.resolve()
+        cli = FakeCli(roles=["artist"])
+        version = dict(self.version_row(source), shot_sg_id=None)
+        with self.assertRaises(ValueError):
+            add_comment.submit_comment(source, version, "Hola", run=cli)
+        self.assertEqual(cli.actions(), [])
+
+    def test_pipesync_artist_sends_nothing(self):
+        fake_api = types.ModuleType("shotgun_api3")
+        fake_api.Shotgun = mock.MagicMock()
+        self.install("PipeSync", roles=("Artist",), flow_url=FLOW_STUDIO)
+        source = self.resolve()
+        with mock.patch.dict(sys.modules, shotgun_api3=fake_api):
+            with self.assertRaises(bridge.BridgeError) as caught:
+                add_comment.submit_comment(source, self.version_row(source), "Hola")
+        self.assertIn("Only reviewers", str(caught.exception))
+        fake_api.Shotgun.assert_not_called()
 
     def test_rejected_or_timed_out_note_is_not_mirrored(self):
         self.install("ShotSync")
         source = self.resolve()
         cli = FakeCli()
         cli.answer = {"ok": False, "error_code": "forbidden", "error": "No"}
+        with self.assertRaises(bridge.ShotNotAllowed):
+            add_comment.submit_comment(source, self.version_row(source), "Hola", run=cli)
+        cli.answer = {"ok": False, "error_code": "invalid", "error": "No"}
         with self.assertRaises(bridge.BridgeError) as caught:
             add_comment.submit_comment(source, self.version_row(source), "Hola", run=cli)
-        self.assertIn("forbidden", str(caught.exception))
+        self.assertIn("invalid", str(caught.exception))
 
         def slow(command, timeout):
             if "--cmd" in command:
@@ -419,24 +496,21 @@ class AddCommentTests(Sandbox):
                 self.assertEqual(data["note_links"][0]["id"], version_id)
 
 
-class ReviewerTests(Sandbox):
-    def test_roles_come_from_the_local_database_without_running_the_app(self):
-        exe = self.install("ShotSync")
-        source = self.resolve()
-        stats = os.path.join(os.path.dirname(exe), "cache", "pipesync_stats.db")
-        for column, value, expected in (
-            ("roles_json", '["artist"]', False),
-            ("roles_json", '["downloader", "reviewer"]', True),
-            ("roles", "artist, reviewer", True),
+class OfferCommentTests(Sandbox):
+    def test_offered_without_running_the_app(self):
+        for profile, roles, expected in (
+            ("ShotSync", (), True),
+            ("ShotPipe", (), True),
+            ("PipeSync", ("Artist",), False),
+            ("PipeSync", ("Downloader", "Reviewer"), True),
         ):
-            with self.subTest(value), mock.patch.object(bridge, "_run_process") as run:
-                conn = sqlite3.connect(stats)
-                conn.execute("DROP TABLE IF EXISTS flow_users")
-                conn.execute("CREATE TABLE flow_users (user_id INTEGER, %s TEXT)" % column)
-                conn.execute("INSERT INTO flow_users VALUES (7, ?)", (value,))
-                conn.commit()
-                conn.close()
-                self.assertEqual(bridge.is_reviewer(source), expected)
+            with self.subTest((profile, roles)), \
+                    mock.patch.object(bridge, "_run_process") as run:
+                self.install(profile, roles=roles, with_db=False)
+                spec = next(s for s in dl.STUDIO_APPS if s.profiles[0] == profile)
+                source = next(s for s in bridge.installed_sources(**self.host())
+                              if s.spec is spec)
+                self.assertEqual(bridge.can_comment(source), expected)
                 run.assert_not_called()
 
 

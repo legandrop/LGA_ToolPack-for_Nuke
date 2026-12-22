@@ -179,9 +179,10 @@ Una base que no se puede leer es un error y no un «no está». Todos los errore
 `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_ShotSync_Bridge.py`
 - `Source`, `installed_sources`, `resolve_source` — de qué app y edición sale un proyecto
 - `session_info`, `require_session`, `run_command`, `upload_attachment`, `web_url` — la línea de comandos de ShotSync
-- `current_user`, `local_roles`, `is_reviewer`, `flow_section` — la persona y sus roles, del perfil de esa edición
+- `can_comment`, `check_shot` — a quién se le ofrece Add Comment y si el servidor lo deja comentar en ese shot
+- `current_user`, `flow_section` — la persona y su configuración de Flow, del perfil de esa edición
 - `resolve_download` — con qué app se baja una selección del Media Manager
-- `BridgeError`, `NoLocalData`, `ProjectNotFound` — los errores para mostrar
+- `BridgeError`, `NoLocalData`, `ProjectNotFound`, `RequestRejected`, `ShotNotAllowed` — los errores para mostrar
 
 `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_MediaManager_download.py`
 - `STUDIO_APPS`, `CLIENT_APPS`, `resolve_lga_app`, `clean_environment` — las instalaciones
@@ -214,4 +215,4 @@ Una base que no se puede leer es un error y no un «no está». Todos los errore
 ### Doc relacionada (Add Comment)
 
 `C:\Users\leg4-pc\.nuke\LGA_ToolPack\docs\LGA_showFlowNotes_AddComment_Plan.md`
-- Plan técnico del botón Add Comment para reviewers
+- Plan técnico del botón Add Comment y quién puede usarlo

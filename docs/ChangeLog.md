@@ -2,6 +2,10 @@
 
 ## v2.68
 
+- **Con ShotSync, los artistas comentan en sus shots desde Show Flow Notes.** El botón Add Comment salía sólo para una lista de roles copiada en `LGA_ShotSync_Bridge`, así que un artista no lo veía aunque el servidor sí lo dejara. La lista se borró: con ShotSync el botón sale siempre y decide el servidor. Al abrir el diálogo, `check_shot()` le pide en segundo plano la lista de versiones del shot, que pasa por el mismo control que una nota nueva; si la rechaza, un aviso lo explica antes de escribir. `submit_comment()` repite la consulta antes de subir adjuntos. La nota va siempre con su `shot_id` y siempre interna. Con PipeSync no cambia nada. Probado con ShotSync Client 1.10 y 1.11 contra un servidor local.
+
+[ ShowFlowNotes - Los artistas comentan en sus shots con ShotSync ]
+
 - **Write Presets no deja que un Write pise el archivo que lee.** Desde que Naming Segments ya no mete la extensión de la fuente en el nombre, el render de un `.mov` puede llamarse igual que el original. Con las carpetas de fábrica caen en lugares distintos, pero bajando Folder Up Levels en la ventana (`MOV Rec709 LT` a 0, o `MOV Review LT` a 1 desde `3_review`) el path quedaba idéntico al de la fuente y el render la reemplazaba. La extensión repetida (`.mov.mov`) lo evitaba por accidente. `writes_over_source()` compara los dos paths ya evaluados y `PathCheckWindow.accept()` avisa y no acepta. Comprobado en NukeX 17 contra la 2.67: 976 combinaciones de preset, nombre y segmentos dan el mismo path o sólo pierden la extensión del medio. Write Presets v2.89.
 
 [ WritePresets - La ventana no acepta el path del archivo fuente ]

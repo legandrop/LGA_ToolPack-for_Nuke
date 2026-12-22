@@ -1,13 +1,11 @@
 > **Regla de documentacion**: este archivo describe el estado actual del codigo y el plan tecnico de implementacion. No es un historial de cambios, changelog ni bitacora temporal.
 > **Regla de documentacion**: este archivo debe incluir una seccion de referencias tecnicas con rutas completas a los archivos mas importantes relacionados, y para cada archivo nombrar las funciones, clases o metodos clave vinculados a este tema.
 
-# LGA_showFlowNotes - Plan tecnico Add Comment oculto
+# LGA_showFlowNotes - Add Comment
 
 ## 1. Objetivo
 
-Implementar en `LGA_showFlowNotes` una funcion oculta para usuarios reviewers: agregar un boton `Add Comment` en el header de cada version, abrir un popover de comentario, enviar la nota a la app de donde salio la version (ShotSync por su linea de comandos, o Flow si es PipeSync), adjuntar imagenes opcionales, reflejarla en esa misma DB local y refrescar el popover de notas.
-
-Esta funcion no debe documentarse en el `README.md` publico del ToolPack ni agregarse al changelog/header visible del script, porque no es una funcionalidad pensada para artistas.
+Agregar en `LGA_showFlowNotes` un boton `Add Comment` en el header de cada version para abrir un popover de comentario, enviar la nota a la app de donde salio la version (ShotSync por su linea de comandos, o Flow si es PipeSync), adjuntar imagenes opcionales, reflejarla en esa misma DB local y refrescar el popover de notas.
 
 ## 2. Comportamiento esperado
 
@@ -25,12 +23,18 @@ Esta funcion no debe documentarse en el `README.md` publico del ToolPack ni agre
    - inserta la nota en `version_notes` de la misma DB de donde salio la version, si el sync no la trajo antes;
    - refresca la UI para que la nota nueva aparezca sin reiniciar Nuke.
 
-## 3. Quien ve el boton
+## 3. Quien puede comentar
 
-`LGA_ShotSync_Bridge.is_reviewer(source, session)`:
+**ShotSync.** El boton sale siempre (`LGA_ShotSync_Bridge.can_comment`). Quien puede, y en que shots, lo contesta el servidor; el pack no tiene ninguna lista de roles. Hoy la regla del servidor es: el staff y los reviewers en cualquier shot; un artista, en los shots donde esta en alguna task, como asignado o como watcher.
 
-- **ShotSync:** los roles de la persona en `flow_users` (`pipesync_stats.db`, columna `roles_json`; `roles` en ShotPipe). Pueden comentar reviewer, reviewer3d, master, producer y coordinator. Al abrir la ventana se lee solo del disco; al enviar se suman los roles que devuelve `--session-info`. El permiso final lo decide el servidor.
-- **PipeSync:** `Flow.SpecialRoles` del `config.secure` de esa edicion, que tiene que incluir `Reviewer`. No se usa `Flow.PermissionGroup`.
+- Al abrir el dialogo, `ShotCheckWorker` corre `check_shot(source, shot_id)` en segundo plano: pide `version.list_for_task` con el `shot_id`, que solo lee y pasa por el mismo control de acceso que una nota nueva. Si contesta `forbidden`, un aviso lo explica y el dialogo se cierra.
+- Cualquier otra falla de esa consulta no dice nada del permiso: se deja seguir y la explica el envio.
+- `submit_comment` la repite antes de subir adjuntos. Un "si" se recuerda mientras Nuke este abierto; un "no", nunca.
+- `note.create` va siempre con `shot_id`, que es por donde se decide el permiso. Sin `shot_id` no se manda.
+- La nota va siempre con `client_visible: false` y la ventana no ofrece otra cosa.
+- `note.create` no avisa por mail a nadie si el texto no lleva una @mencion.
+
+**PipeSync.** Sale solo si `Flow.SpecialRoles` del `config.secure` de esa edicion incluye `Reviewer`. No se usa `Flow.PermissionGroup`.
 
 ## 4. Archivos a modificar o crear
 
@@ -46,7 +50,7 @@ Responsabilidades:
   - `task` local DB id;
   - `version` local DB id;
   - `version_sg_id`;
-- mostrar el boton `Add Comment` solo si el helper indica que el usuario es reviewer;
+- mostrar el boton `Add Comment` segun `can_comment` (seccion 3);
 - abrir el popover de comentario;
 - refrescar los datos luego de insertar la nota.
 
@@ -148,7 +152,7 @@ Comportamiento a replicar:
 
 - No bloquear la UI de Nuke durante el envio a Flow. PipeSync C++ usa `QProcess`; en Nuke conviene usar un worker con `QThread` o `threading.Thread` y reportar resultado a Qt.
 - Si faltan `project_sg_id`, `version_sg_id`, `version_db_id` o `user_id`, el boton debe fallar con un mensaje claro y no intentar escribir en Flow.
-- Si el usuario no es reviewer, no se muestra el boton.
+- Con PipeSync, si el usuario no es reviewer, no se muestra el boton.
 - Si Flow falla pero la DB local no fue escrita, no debe quedar una nota local falsa.
 - La DB local se escribe solo despues de recibir `note_sg_id` valido desde Flow.
 
@@ -164,8 +168,8 @@ Validacion manual en Nuke:
 
 1. abrir un script con nombre de shot valido;
 2. ejecutar `Show Flow Notes`;
-3. confirmar que un usuario reviewer ve `Add Comment`;
-4. confirmar que un usuario no reviewer no ve `Add Comment`;
+3. con ShotSync, confirmar que un artista puede comentar en un shot suyo y que en otro recibe el aviso;
+4. con PipeSync, confirmar que un usuario no reviewer no ve `Add Comment`;
 5. enviar comentario sin adjuntos;
 6. enviar comentario con `.jpg` o `.png`;
 7. confirmar que la nota aparece en Flow;
@@ -184,7 +188,7 @@ Validacion manual en Nuke:
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_showFlowNotes_AddComment.py`
   - `submit_comment`, `add_comment_to_shotsync`, `add_comment_to_flow`, `insert_local_comment`, `insert_local_reply`
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_ShotSync_Bridge.py`
-  - `is_reviewer`, `require_session`, `run_command`, `upload_attachment`
+  - `can_comment`, `check_shot`, `require_session`, `run_command`, `upload_attachment`
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_showInlFlow.py`
   - patron de import de `shotgun_api3`
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\shotgun_api3`
