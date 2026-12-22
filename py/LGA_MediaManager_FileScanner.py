@@ -3836,7 +3836,7 @@ class FileScanner(QWidget):
         la ruta que muestra la fila -la carpeta si es una secuencia, el
         archivo si es suelto- y el CLI resuelve la correspondencia con el
         bucket a partir de la raiz VFX-. Todo va en una sola llamada, y la
-        descarga la muestra la propia app en su Activity tab; cuando
+        descarga la muestra la propia app en su tab Queue; cuando
         termina, Rescan actualiza la tabla.
         """
         filas = self.selected_rows()

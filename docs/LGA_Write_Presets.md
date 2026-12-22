@@ -117,6 +117,8 @@ Los presets que nombran desde el nodo fuente parten su nombre por `_` y se queda
 
 En una secuencia, `rootname` saca `.exr` pero deja el patrón de frames (`..._010.%04d`): si Naming Segments llega hasta ese bloque, el `%04d` entra en el nombre y el preview lo marca en rojo (ver abajo).
 
+**El archivo fuente no se pisa.** Con el nombre ya limpio, bajar Folder Up Levels puede dejar el path igual al de la fuente (por ejemplo `MOV Rec709 LT` desde un `.mov`, con 0 niveles). `PathCheckWindow.accept()` lo compara con `writes_over_source()` y, si es el mismo archivo, avisa y no crea ni cambia el Write. Con los niveles de fábrica no pasa.
+
 ### El preview no toca el historial de undo
 
 `evaluate_file_pattern()` crea un Write temporal, lo conecta al nodo seleccionado, evalúa el path con `nuke.filename()` y lo borra. Lo hace al abrir la ventana y con cada cambio de Naming Segments o Folder Up Levels. Por eso apaga el undo (`nuke.Undo.disable()`) mientras dura y lo deja como estaba (si ya venía apagado, no lo prende): sin eso cada recálculo dejaba un paso «change write.file» y, al cancelar, el primer undo del usuario no deshacía nada visible. El cuerpo vive en `_evaluate_file_pattern()`. Los nodos del preset se crean recién al dar OK, dentro de un solo grupo de undo.

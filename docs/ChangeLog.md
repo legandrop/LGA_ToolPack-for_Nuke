@@ -2,6 +2,10 @@
 
 ## v2.68
 
+- **Write Presets no deja que un Write pise el archivo que lee.** Desde que Naming Segments ya no mete la extensión de la fuente en el nombre, el render de un `.mov` puede llamarse igual que el original. Con las carpetas de fábrica caen en lugares distintos, pero bajando Folder Up Levels en la ventana (`MOV Rec709 LT` a 0, o `MOV Review LT` a 1 desde `3_review`) el path quedaba idéntico al de la fuente y el render la reemplazaba. La extensión repetida (`.mov.mov`) lo evitaba por accidente. `writes_over_source()` compara los dos paths ya evaluados y `PathCheckWindow.accept()` avisa y no acepta. Comprobado en NukeX 17 contra la 2.67: 976 combinaciones de preset, nombre y segmentos dan el mismo path o sólo pierden la extensión del medio. Write Presets v2.89.
+
+[ WritePresets - La ventana no acepta el path del archivo fuente ]
+
 - **Show Flow Notes, Show in Flow y Download funcionan con ShotSync.** El pack sólo conocía a PipeSync: con ShotSync sola, Show Flow Notes no abría y Show in Flow iba siempre a Flow. `LGA_ShotSync_Bridge` (v1.00, nuevo) decide de qué app y de qué edición sale cada proyecto, y de ahí salen juntos la base, el perfil y el ejecutable. En Studio manda ShotSync, después ShotPipe (su nombre anterior) y después PipeSync; en Client decide el proyecto. Si está en los dos lados, decide el disco del archivo; si no alcanza, avisa y no manda nada, porque el mismo shot tiene otro id en cada lado. `--context` se manda recién desde ShotSync 1.11. La dirección web sale sólo de `--session-info`. `SecureConfig_Reader` v1.04 lee el perfil que se le pide. Los textos nombran la app en uso. Pruebas en `tests/test_shotsync_integration.py`.
 
 [ ToolPack - Show Flow Notes, Show in Flow y Download funcionan con ShotSync ]

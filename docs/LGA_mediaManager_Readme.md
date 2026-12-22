@@ -400,7 +400,7 @@ tiene que mandar en la máquina del artista. Las rutas sin raíz `VFX-` se
 omiten y se avisan, porque el CLI las rechaza.
 
 **Después del lanzamiento no se espera nada.** La descarga la muestra la app
-en su Activity tab; no hay watcher ni reconexión automática como en Hiero.
+en su tab Queue; no hay watcher ni reconexión automática como en Hiero.
 Cuando termina, Rescan actualiza la tabla.
 
 **Alt+D era de Delete**, que pasa a **Alt+Backspace**: la tecla de borrar, escrita

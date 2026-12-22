@@ -1,10 +1,13 @@
 """
 _______________________________________________________________________________________________________________________________
 
-  LGA_Write_Presets_Check v2.88 | Lega
+  LGA_Write_Presets_Check v2.89 | Lega
   Script para mostrar una ventana de verificación del path normalizado antes de crear un Write node.
   Se usa cuando el usuario hace Shift+Click sobre un preset o edita Writes existentes.
 
+  v2.89: La ventana no acepta un path que es el del propio archivo fuente
+         (writes_over_source): sin la extension repetida, bajar Folder Up
+         Levels podia dejar el Write apuntando al material que lee.
   v2.88: evaluate_file_pattern apaga el undo mientras crea y borra el Write
          temporal: cada recalculo del preview dejaba un "change write.file"
          en el historial, aunque se cancelara la ventana sin aplicar nada.
@@ -368,6 +371,23 @@ def _evaluate_file_pattern(file_pattern):
         except:
             pass
         return None, []
+
+
+def writes_over_source(file_pattern):
+    """
+    True si el file_pattern da exactamente el archivo que lee el Read de arriba.
+
+    Los dos paths se evaluan igual, asi que el patron de frames de una
+    secuencia tambien coincide. Sin un Read arriba no hay fuente que pisar.
+    """
+    evaluated_path, source_extensions = evaluate_file_pattern(file_pattern)
+    if not evaluated_path or not source_extensions:
+        return False
+    source_path = evaluate_file_pattern("[value [topnode].file]")[0]
+    if not source_path:
+        return False
+    normalize = lambda path: os.path.normcase(os.path.normpath(path))
+    return normalize(evaluated_path) == normalize(source_path)
 
 
 def get_shot_folder_parts(script_path):
@@ -1659,6 +1679,16 @@ Verifica que el Write esté conectado correctamente y que el pattern TCL sea vá
 
     def accept(self):
         """Se llama cuando el usuario presiona OK."""
+        if writes_over_source(self.current_file_pattern):
+            from LGA_UI_MessageBox_ToolPack import show_warning
+
+            show_warning(
+                self,
+                "Write Presets",
+                "This path is the source file itself, so rendering would overwrite it.\n"
+                "Change Folder Up Levels or Naming Segments.",
+            )
+            return
         if self.callback:
             # Pasar el file_pattern modificado si hubo cambios
             # Si modified_file_pattern es None, se usara el patrón original del preset
