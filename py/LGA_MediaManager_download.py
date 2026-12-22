@@ -1,28 +1,33 @@
 """
 _______________________________________________________________________
 
-  LGA_MediaManager_download v2.60 | Lega
+  LGA_MediaManager_download v2.61 | Lega
 
   Descarga desde Wasabi de las filas seleccionadas del Media Manager,
-  a traves del CLI de FileManager S3 o, si no esta, del de PipeSync,
-  que acepta los mismos flags. Y la deteccion de que apps LGA hay
-  instaladas, que decide si el boton Download existe.
+  a traves del CLI de FileManager S3 o, si no esta, de ShotSync o
+  PipeSync, que aceptan los mismos flags. Y la deteccion de que apps
+  LGA hay instaladas, que decide si el boton Download existe.
 
-  La deteccion es la misma que usa el card de LGA Updates del Tools tab
-  de PipeSync, en el mismo orden: primero el registro compartido de LGA
-  (`<AppName>.json` en %APPDATA%/LGA o ~/Library/Application Support/
-  LGA), despues la clave de desinstalacion de Windows del instalador, y
-  por ultimo la carpeta de instalacion por defecto. Es la misma cadena
-  que ya sigue LGA_OpenInShotPlayer para el Shot Player.
+  La deteccion es la misma que usa el card de LGA Updates de ShotSync, en
+  el mismo orden: override explicito por env (`SHOTSYNC_EXE`), registro
+  compartido de LGA (`<AppName>.json` en %APPDATA%/LGA o ~/Library/
+  Application Support/LGA), clave de desinstalacion de Windows del
+  instalador, y carpetas de instalacion estandar. Es la misma cadena que ya
+  sigue LGA_OpenInShotPlayer. LGA_ShotSync_Bridge usa esta misma deteccion
+  para las notas y para Show in Flow.
 
   El comando se arma como en LGA_NKS_FileManagerS3Launcher de HieroTools
-  -exe directo en Windows, `open -na` en macOS-, pero sin --context: sin
-  ese flag FileManager S3 usa el contexto por defecto de su edicion, que
-  es lo que decide el edition.ini que dejo su instalador. Y sin
-  --download-latest: se pide exactamente la version que muestra la fila.
+  -exe directo en Windows, `open -na` en macOS-. Sin --context, cada app usa
+  el contexto por defecto de su edicion; un proyecto del lado client se pide
+  aparte (`LGA_ShotSync_Bridge.resolve_download`). Y sin --download-latest: se pide
+  exactamente la version que muestra la fila.
 
   Sin Qt ni nuke a proposito: los helpers se prueban desde tests/.
 
+  v2.61: Descarga tambien con ShotSync (y con ShotPipe, su nombre anterior),
+         por delante de PipeSync. Un proyecto que esta del lado client se
+         pide a la app de ese lado, nunca a la del estudio; si no se puede
+         saber de que lado es, no se pide nada.
   v2.46: PipeSync tambien descarga: mismo comando, otro ejecutable. Se
          va build_open_tools_tab_command.
   v2.45: Version inicial.
@@ -53,17 +58,20 @@ except ImportError:  # pragma: no cover - solo fuera del pack
 # contempla el launcher de HieroTools.
 AppSpec = namedtuple(
     "AppSpec",
-    "name profiles uninstall_key windows_defaults windows_executable mac_defaults",
+    "name profiles uninstall_key windows_defaults windows_executable mac_defaults"
+    " kind edition env_var",
 )
+# FileManager S3 no lleva edicion: la decide con --context.
+AppSpec.__new__.__defaults__ = ("", "studio", "")
 
 # Una instalacion viva. `executable` es el .exe en Windows y el bundle .app en
 # macOS, que es lo que recibe `open -na`. `source` dice quien la ubico:
 # registry, uninstall o default.
 LgaApp = namedtuple("LgaApp", "system name install_path executable version source")
 
-# Con que se descarga. `kind` es "filemanagers3" o "pipesync": las dos apps
-# entienden el mismo CLI (--download / --download-file), asi que el comando
-# se arma igual y solo cambia el ejecutable.
+# Con que se descarga. `kind` es "filemanagers3", "shotsync", "shotpipe" o
+# "pipesync": todas entienden el mismo CLI (--download / --download-file), asi
+# que el comando se arma igual y solo cambia el ejecutable.
 DownloadTarget = namedtuple("DownloadTarget", "kind app")
 
 # Lo que se le manda al CLI: carpetas de secuencias (--download), archivos
@@ -77,7 +85,11 @@ FILEMANAGERS3 = AppSpec(
     profiles=("FileManagerS3", "FileManagerS3Client"),
     # `AppId=FileManagerS3` de su instalador.bat; Inno le agrega `_is1`.
     uninstall_key="FileManagerS3_is1",
-    windows_defaults=(r"C:\Portable\LGA\FileManagerS3",),
+    windows_defaults=(
+        r"C:\Portable\LGA\FileManagerS3",
+        r"%LOCALAPPDATA%\Programs\LGA\FileManagerS3",
+        r"%ProgramFiles%\LGA\FileManagerS3",
+    ),
     windows_executable="FileManagerS3.exe",
     mac_defaults=(
         "/Applications/LGA FileManager S3.app",
@@ -87,22 +99,64 @@ FILEMANAGERS3 = AppSpec(
         # El nombre viejo del bundle, que HieroTools todavia contempla.
         "/Applications/FileManagerS3.app",
     ),
+    kind="filemanagers3",
 )
 
-PIPESYNC_STUDIO = AppSpec(
-    name="PipeSync",
-    # Solo la edicion studio: la Client se registra como PipeSyncClient y no
-    # cuenta, porque el Download es para maquinas del estudio.
-    profiles=("PipeSync",),
-    # `AppId=%APP_DISPLAY_NAME%` de su instalador.bat, o sea "PipeSync".
-    uninstall_key="PipeSync_is1",
-    windows_defaults=(r"C:\Portable\LGA\PipeSync",),
-    windows_executable="PipeSync.exe",
-    mac_defaults=(
-        "/Applications/LGA PipeSync.app",
-        "~/Applications/LGA PipeSync.app",
-    ),
+
+def _edition_spec(kind, name, edition, uninstall_key, env_var=""):
+    """
+    La ficha de una edicion de ShotSync, ShotPipe o PipeSync. Las tres siguen
+    la misma convencion de nombres (instalador.bat y CMakeLists.txt de cada
+    una): carpeta `<App>_Client`, exe `<App>_Client.exe`, perfil `<App>Client`
+    y bundle `LGA <App> Client.app` para la edicion Client.
+    """
+    client = edition == "client"
+    folder = name + ("_Client" if client else "")
+    bundle = "LGA %s%s.app" % (name, " Client" if client else "")
+    return AppSpec(
+        name=name + (" Client" if client else ""),
+        profiles=(name + ("Client" if client else ""),),
+        uninstall_key=uninstall_key,
+        windows_defaults=(
+            "C:\\Portable\\LGA\\" + folder,
+            "%LOCALAPPDATA%\\Programs\\LGA\\" + folder,
+            "%ProgramFiles%\\LGA\\" + folder,
+        ),
+        windows_executable=folder + ".exe",
+        mac_defaults=("/Applications/" + bundle, "~/Applications/" + bundle),
+        kind=kind,
+        edition=edition,
+        env_var=env_var,
+    )
+
+
+# Los AppId salen del instalador.bat de cada app. ShotSync conserva los de
+# ShotPipe, su nombre anterior: por eso la carpeta que da la clave solo vale
+# si adentro esta el .exe de la app buscada.
+SHOTSYNC_STUDIO = _edition_spec(
+    "shotsync", "ShotSync", "studio",
+    "{12545F8F-EEE5-4E94-AB2B-EF9B36EB66CF}_is1", "SHOTSYNC_EXE",
 )
+SHOTSYNC_CLIENT = _edition_spec(
+    "shotsync", "ShotSync", "client", "{F63622E0-DDEF-430F-BA9C-8FAB87479F2D}_is1"
+)
+SHOTPIPE_STUDIO = _edition_spec(
+    "shotpipe", "ShotPipe", "studio",
+    "{12545F8F-EEE5-4E94-AB2B-EF9B36EB66CF}_is1", "SHOTPIPE_EXE",
+)
+SHOTPIPE_CLIENT = _edition_spec(
+    "shotpipe", "ShotPipe", "client", "{F63622E0-DDEF-430F-BA9C-8FAB87479F2D}_is1"
+)
+PIPESYNC_STUDIO = _edition_spec(
+    "pipesync", "PipeSync", "studio", "PipeSync_is1", "PIPESYNC_EXE"
+)
+PIPESYNC_CLIENT = _edition_spec(
+    "pipesync", "PipeSync", "client", "PipeSync Client_is1"
+)
+
+# En orden de prioridad dentro de cada edicion: en Studio manda ShotSync.
+STUDIO_APPS = (SHOTSYNC_STUDIO, SHOTPIPE_STUDIO, PIPESYNC_STUDIO)
+CLIENT_APPS = (SHOTSYNC_CLIENT, SHOTPIPE_CLIENT, PIPESYNC_CLIENT)
 
 # Nombre del binario adentro del bundle, por si el registro apunta a el.
 _MAC_CONTENTS = os.path.join("Contents", "MacOS")
@@ -194,8 +248,12 @@ def _install_from_folder(spec, platform, folder, version, source, executable_hin
     if platform == "windows":
         executable = os.path.join(folder, spec.windows_executable)
         hint = os.path.abspath(executable_hint) if executable_hint else ""
+        # En una app con ediciones el nombre del .exe ES la edicion: la carpeta
+        # de Client trae tambien el de Studio, y no vale uno por el otro.
         if (
             hint
+            and (not spec.env_var and spec.edition == "studio"
+                 or os.path.basename(hint).lower() == spec.windows_executable.lower())
             and os.path.dirname(hint).lower() == folder.lower()
             and os.path.isfile(hint)
         ):
@@ -296,6 +354,50 @@ def _registry_string(winreg, key, name):
 # ---------------------------------------------------------------------------
 #                              Resolucion
 # ---------------------------------------------------------------------------
+def _expand_env_vars(path, env):
+    """Expande `%VAR%` usando un dict `env` (sin depender del entorno global en tests)."""
+    text = str(path or "")
+    if "%" not in text:
+        return text
+
+    def _replace(match):
+        key = match.group(1)
+        for k, v in env.items():
+            if k.lower() == key.lower():
+                return str(v)
+        return ""
+
+    return re.sub(r"%([^%]+)%", _replace, text)
+
+
+def _resolve_env_override(spec, platform, env):
+    """Permite override explicito por variable de entorno (ej. SHOTSYNC_EXE)."""
+    env_var = spec.env_var
+    if not env_var:
+        return None
+
+    raw = str(env.get(env_var, "") or "").strip()
+    if not raw:
+        return None
+    norm = os.path.abspath(os.path.expanduser(raw))
+    if platform == "macos":
+        bundle = norm
+        if not bundle.lower().endswith(".app"):
+            # Si apunta a Contents/MacOS/<bin>, subimos al .app para `open -na`
+            cur = bundle
+            while cur and cur != os.path.dirname(cur):
+                if cur.lower().endswith(".app"):
+                    bundle = cur
+                    break
+                cur = os.path.dirname(cur)
+        if bundle.lower().endswith(".app") and os.path.isdir(os.path.join(bundle, _MAC_CONTENTS)):
+            return LgaApp(platform, spec.name, bundle, bundle, "", "env")
+        return None
+    if os.path.isfile(norm):
+        return LgaApp(platform, spec.name, os.path.dirname(norm), norm, "", "env")
+    return None
+
+
 def resolve_lga_app(
     spec,
     system=None,
@@ -305,18 +407,24 @@ def resolve_lga_app(
     default_paths=None,
 ):
     """
-    Una instalacion viva de la app, o None. Las tres fuentes en el orden del
-    probe de PipeSync: registro compartido, clave de desinstalacion (solo
-    Windows) y carpetas por defecto. Cada una tiene que apuntar a una
-    carpeta con la app adentro: una clave huerfana o un JSON viejo no
-    cuentan.
+    Una instalacion viva de la app, o None. Las fuentes en orden:
+    override explicito por env (ej. `SHOTSYNC_EXE`), registro compartido,
+    clave de desinstalacion (solo Windows) y carpetas por defecto. Cada una
+    tiene que apuntar a una carpeta con la app adentro: una clave huerfana
+    o un JSON viejo no cuentan.
 
     `default_paths` reemplaza las carpetas por defecto de la spec. Es para
     las pruebas, que corren en una maquina donde la app SI esta instalada
     en su lugar de siempre.
     """
     platform = _platform_name(system)
-    registry = registry_directory(platform, env=env, home=home)
+    environment = os.environ if env is None else env
+
+    env_app = _resolve_env_override(spec, platform, environment)
+    if env_app:
+        return env_app
+
+    registry = registry_directory(platform, env=environment, home=home)
     if registry:
         for profile in spec.profiles:
             manifest = os.path.join(registry, profile + ".json")
@@ -325,15 +433,16 @@ def resolve_lga_app(
                 return entry
 
     if platform == "windows":
-        try:
-            found = read_uninstall(spec.uninstall_key)
-        except Exception as error:
-            debug_print(
-                "No se pudo leer la clave de desinstalacion de %s: %s"
-                % (spec.name, error),
-                level="warning",
-            )
-            found = None
+        found = None
+        if spec.uninstall_key:
+            try:
+                found = read_uninstall(spec.uninstall_key)
+            except Exception as error:
+                debug_print(
+                    "No se pudo leer la clave de desinstalacion de %s: %s"
+                    % (spec.name, error),
+                    level="warning",
+                )
         if found:
             version, location = found
             entry = _install_from_folder(spec, platform, location, version, "uninstall")
@@ -349,6 +458,9 @@ def resolve_lga_app(
     else:
         candidates = ()
     for candidate in candidates:
+        candidate = _expand_env_vars(candidate, environment)
+        if not candidate:
+            continue
         if home is not None and candidate.startswith("~/"):
             candidate = os.path.join(os.path.expanduser(home), candidate[2:])
         entry = _install_from_folder(spec, platform, candidate, "", "default")
@@ -360,48 +472,56 @@ def resolve_lga_app(
 # La deteccion corre al abrir el Media Manager por primera vez en la sesion
 # y se cachea. Pero SOLO se recuerda el resultado bueno: si no se encontro
 # FileManager S3, la proxima apertura vuelve a mirar, porque el camino
-# tipico es "el boton dice que falta, el usuario lo instala desde PipeSync y
-# reabre" -y un cache ciego lo dejaba mandando a instalar hasta reiniciar
-# Nuke-. Volver a mirar cuesta un JSON, una clave y un par de isfile().
+# tipico es "el boton dice que falta, el usuario lo instala y reabre" -y un
+# cache ciego lo dejaba mandando a instalar hasta reiniciar Nuke-. Volver a
+# mirar cuesta un JSON, una clave y un par de isfile().
 _cached_target = None
 _cache_resolved = False
 
 
-def resolve_download_target(force=False, **kwargs):
+def resolve_download_target(force=False, context=None, **kwargs):
     """
     Con que se descarga, o None si no hay boton que mostrar.
 
-    Primero FileManager S3 y, si no esta, PipeSync studio: los dos traen el
-    mismo CLI de descarga. Sin ninguna de las dos no hay boton.
+    Primero FileManager S3 y despues las ediciones Studio en el orden de
+    `STUDIO_APPS`: ShotSync, ShotPipe y PipeSync. `context="pipesync"` pone
+    PipeSync adelante. Una maquina que solo tiene ediciones Client se queda
+    sin boton: el Download es para maquinas del estudio.
     """
     global _cached_target, _cache_resolved
+    use_cache = not force and not kwargs and context is None
     cache_es_definitivo = (
         _cached_target is not None and _cached_target.kind == "filemanagers3"
     )
-    if _cache_resolved and cache_es_definitivo and not force and not kwargs:
+    if use_cache and _cache_resolved and cache_es_definitivo:
         return _cached_target
 
-    target = None
-    app = resolve_lga_app(FILEMANAGERS3, **kwargs)
-    if app is not None:
-        target = DownloadTarget("filemanagers3", app)
-        debug_print(
-            "FileManager S3 encontrado por %s: %s (v%s)"
-            % (app.source, app.executable, app.version or "?")
-        )
-    else:
-        debug_print("FileManager S3 no esta instalado; se busca PipeSync studio")
-        app = resolve_lga_app(PIPESYNC_STUDIO, **kwargs)
-        if app is not None:
-            target = DownloadTarget("pipesync", app)
-            debug_print(
-                "PipeSync studio encontrado por %s: %s (v%s)"
-                % (app.source, app.executable, app.version or "?")
-            )
-        else:
-            debug_print("PipeSync studio tampoco esta: sin boton Download")
+    environment = os.environ if kwargs.get("env") is None else kwargs["env"]
+    ctx = (
+        context
+        or str(environment.get("LGA_BACKEND_PREFERENCE", "") or "").strip().lower()
+        or "auto"
+    )
 
-    if not kwargs:
+    order = STUDIO_APPS
+    if ctx == "pipesync":
+        order = (PIPESYNC_STUDIO,) + STUDIO_APPS[:-1]
+
+    target = None
+    for spec in (FILEMANAGERS3,) + order:
+        app = resolve_lga_app(spec, **kwargs)
+        if app is not None:
+            target = DownloadTarget(spec.kind, app)
+            debug_print(
+                "%s encontrado por %s: %s (v%s)"
+                % (spec.name, app.source, app.executable, app.version or "?")
+            )
+            break
+
+    if target is None:
+        debug_print("No se encontro FileManager S3, ShotSync, ShotPipe ni PipeSync: sin boton Download")
+
+    if not kwargs and context is None:
         _cached_target = target
         _cache_resolved = True
     return target
@@ -412,6 +532,17 @@ def reset_cache():
     global _cached_target, _cache_resolved
     _cached_target = None
     _cache_resolved = False
+
+
+def lga_host_name(resolve=resolve_lga_app):
+    """
+    El nombre de la app que instala a las demas (card LGA Updates), para los
+    textos: la que esta en esta maquina, o ShotSync si no hay ninguna.
+    """
+    for spec in STUDIO_APPS + CLIENT_APPS:
+        if resolve(spec) is not None:
+            return spec.name
+    return SHOTSYNC_STUDIO.name
 
 
 # ---------------------------------------------------------------------------
@@ -477,11 +608,12 @@ def _app_command(app, cli_args):
     return [app.executable] + list(cli_args)
 
 
-def build_download_command(app, folders, files):
+def build_download_command(app, folders, files, context=None):
     """
     El comando de descarga, o None si no hay nada que pedir. Sirve para
-    FileManager S3 y para PipeSync, que aceptan los mismos flags. Todo va en
-    una sola invocacion; sin --context, para que mande la edicion instalada.
+    FileManager S3, ShotSync y PipeSync, que aceptan los mismos flags. Todo va
+    en una sola invocacion. `context` es solo para FileManager S3; sin el,
+    manda la edicion instalada.
     """
     cli_args = []
     if folders:
@@ -492,24 +624,51 @@ def build_download_command(app, folders, files):
         cli_args.extend(files)
     if not cli_args:
         return None
+    if context:
+        cli_args = ["--context", context] + cli_args
     return _app_command(app, cli_args)
+
+
+def clean_environment(env=None):
+    """
+    El entorno para lanzar una app LGA, sin la edicion heredada. Un Nuke
+    abierto desde ShotSync o PipeSync trae `<APP>_CONTEXT` y sus rutas, que
+    le ganan al nombre del .exe: ShotSync_Client.exe correria en Studio.
+    """
+    environment = dict(os.environ if env is None else env)
+    for key in list(environment):
+        if re.match(
+            r"^(SHOTSYNC|SHOTPIPE|PIPESYNC)_(CONTEXT|CONTEXT_INI|EXE_BASENAME_HINT|CACHE_DIR)$",
+            key.upper(),
+        ):
+            del environment[key]
+    return environment
 
 
 def launch(command, popen=subprocess.Popen):
     """Lanza el comando sin shell y sin esperar. Devuelve el proceso."""
     debug_print("Ejecutando: %s" % " ".join(command))
-    return popen(command, shell=False)
+    return popen(command, shell=False, env=clean_environment())
 
 
 __all__ = [
     "AppSpec",
+    "CLIENT_APPS",
     "DownloadPlan",
     "DownloadTarget",
     "FILEMANAGERS3",
     "LgaApp",
+    "PIPESYNC_CLIENT",
     "PIPESYNC_STUDIO",
+    "SHOTPIPE_CLIENT",
+    "SHOTPIPE_STUDIO",
+    "SHOTSYNC_CLIENT",
+    "SHOTSYNC_STUDIO",
+    "STUDIO_APPS",
     "build_download_command",
+    "clean_environment",
     "launch",
+    "lga_host_name",
     "path_has_vfx_root",
     "plan_download",
     "read_windows_uninstall_entry",

@@ -1,7 +1,7 @@
 """
 _______________________________________________________________________
 
-  LGA_MediaManager_utils v2.60 | Lega
+  LGA_MediaManager_utils v2.61 | Lega
 
   Worker de escaneo, copia de archivos y widgets compartidos del
   Media Manager.

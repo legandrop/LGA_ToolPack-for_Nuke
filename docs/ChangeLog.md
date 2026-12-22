@@ -2,6 +2,10 @@
 
 ## v2.68
 
+- **Show Flow Notes, Show in Flow y Download funcionan con ShotSync.** El pack sólo conocía a PipeSync: con ShotSync sola, Show Flow Notes no abría y Show in Flow iba siempre a Flow. `LGA_ShotSync_Bridge` (v1.00, nuevo) decide de qué app y de qué edición sale cada proyecto, y de ahí salen juntos la base, el perfil y el ejecutable. En Studio manda ShotSync, después ShotPipe (su nombre anterior) y después PipeSync; en Client decide el proyecto. Si está en los dos lados, decide el disco del archivo; si no alcanza, avisa y no manda nada, porque el mismo shot tiene otro id en cada lado. `--context` se manda recién desde ShotSync 1.11. La dirección web sale sólo de `--session-info`. `SecureConfig_Reader` v1.04 lee el perfil que se le pide. Los textos nombran la app en uso. Pruebas en `tests/test_shotsync_integration.py`.
+
+[ ToolPack - Show Flow Notes, Show in Flow y Download funcionan con ShotSync ]
+
 - **Carpetas de task con la convención del 2026-12-02 (`Comp`, `DMP`, `3D/...`): revisión del pack.** La migración del `.ini` viejo del Media Manager ya compara los destinos sin distinguir mayúsculas (`_normalize_legacy_path`), así que `Comp/0_assets` y `comp/0_assets` caen en la misma location; queda dicho en el comentario de `LEGACY_EQUIVALENTS` y fijado en `tests/test_media_manager_config.py`. Las locations de fábrica usan comodines (`../*publish*`), que encuentran también `3_publish`. Los presets de Write (`../2_prerenders`, `../3_review`, `../4_publish`) no cambian: son de scripts de comp, roto y cleanup, que conservan las cinco subcarpetas.
 
 [ MediaManager - Destinos viejos de Comp sin distinguir mayusculas ]

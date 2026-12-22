@@ -1,15 +1,22 @@
 """
 ____________________________________________________________________
 
-  LGA_showFlowNotes_AddComment v1.02 | Lega
+  LGA_showFlowNotes_AddComment v1.10 | Lega
 
-  Helper para crear comentarios en Flow y reflejarlos en la DB local
-  usada por LGA_showFlowNotes.
+  Helper para crear comentarios/respuestas en ShotSync o en Flow (cuando
+  el proyecto sale de PipeSync) y reflejarlos en la DB local usada por
+  LGA_showFlowNotes.
 
+  v1.10: Recibe de que app y de que edicion sale el shot (`Source` de
+         LGA_ShotSync_Bridge) y manda ahi: por la linea de comandos de
+         ShotSync, o a Flow con las credenciales del perfil de PipeSync de
+         ESA edicion. No vuelve a decidirlo por su cuenta. Si el sync ya
+         trajo la nota, no la repite. Desde aca lleva la version de
+         LGA_showFlowNotes.
+  v1.02: Agrega trazas de diagnostico para imports, lectura de config y envio.
   v1.01: Usa SecureConfig_Reader local del ToolPack para no depender de
          HieroTools instalado/cargado. Refuerza la validacion Reviewer
          tambien en el helper de envio.
-  v1.02: Agrega trazas de diagnostico para imports, lectura de config y envio.
 ____________________________________________________________________
 """
 
@@ -19,9 +26,6 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-
-
-DB_PATH = r"C:/Portable/LGA/PipeSync/cache/pipesync.db"
 
 
 def _trace(*parts):
@@ -61,110 +65,74 @@ def _ensure_secure_reader_path():
         _trace("inserted toolpack py path")
 
 
-def read_secure_config():
+def _get_bridge():
     _ensure_secure_reader_path()
-    _trace("importing SecureConfig_Reader.read_secure_config")
-    from SecureConfig_Reader import read_secure_config as _read_secure_config
+    import LGA_ShotSync_Bridge as bridge
 
-    _trace("calling SecureConfig_Reader.read_secure_config")
-    return _read_secure_config()
+    return bridge
 
 
-def get_flow_credentials():
-    _ensure_secure_reader_path()
-    _trace("importing SecureConfig_Reader.get_flow_credentials")
-    from SecureConfig_Reader import get_flow_credentials as _get_flow_credentials
-
-    _trace("calling SecureConfig_Reader.get_flow_credentials")
-    return _get_flow_credentials()
-
-
-def get_special_roles_from_secure_config():
-    _trace("get_special_roles_from_secure_config started")
-    config = read_secure_config() or {}
-    flow_config = config.get("Flow", {}) if isinstance(config, dict) else {}
-    raw_roles = flow_config.get("SpecialRoles", "")
-    if isinstance(raw_roles, str):
-        return [role.strip() for role in raw_roles.split(",") if role.strip()]
-    if isinstance(raw_roles, (list, tuple)):
-        return [str(role).strip() for role in raw_roles if str(role).strip()]
-    return []
-
-
-def is_current_user_reviewer():
-    _trace("is_current_user_reviewer started")
-    return "Reviewer" in get_special_roles_from_secure_config()
-
-
-def get_current_user(db_path=DB_PATH):
-    values = {}
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT setting_key, setting_value
-            FROM app_settings
-            WHERE setting_key IN ('user_id', 'user_login', 'user_name')
-            """
+def _connect_to_flow(source):
+    _trace("_connect_to_flow started", "profile=", source.spec.profiles[0])
+    bridge = _get_bridge()
+    config = bridge.flow_section(source)
+    credentials = [str(config.get(key) or "") for key in ("Url", "Login", "Password")]
+    if not all(credentials):
+        raise bridge.BridgeError(
+            "The Flow login of %s could not be read. Check it in the Settings of %s."
+            % (bridge.label(source), bridge.label(source))
         )
-        for row in cur.fetchall():
-            values[row["setting_key"]] = row["setting_value"]
-
-    user_id_raw = values.get("user_id", "")
-    try:
-        user_id = int(user_id_raw)
-    except (TypeError, ValueError):
-        user_id = None
-
-    return {
-        "user_id": user_id,
-        "user_login": values.get("user_login", ""),
-        "user_name": values.get("user_name", ""),
-    }
-
-
-def _connect_to_flow():
-    _trace("_connect_to_flow started")
     _ensure_shotgun_api_path()
     _trace("importing shotgun_api3")
     import shotgun_api3
 
-    flow_url, flow_login, flow_password = get_flow_credentials()
-    _trace(
-        "credentials read",
-        "has_url=", bool(flow_url),
-        "has_login=", bool(flow_login),
-        "has_password=", bool(flow_password),
+    return shotgun_api3.Shotgun(
+        credentials[0], login=credentials[1], password=credentials[2]
     )
-    if not flow_url or not flow_login or not flow_password:
-        raise RuntimeError("No se pudieron leer las credenciales de Flow desde config.secure.")
-    return shotgun_api3.Shotgun(flow_url, login=flow_login, password=flow_password)
 
 
 def add_comment_to_flow(
+    source,
     project_id,
     version_sg_id,
     user_id,
     content,
     attachment_paths=None,
     progress_callback=None,
+    parent_note_id=None,
 ):
     attachment_paths = attachment_paths or []
     content = (content or "").strip()
     if not content:
         raise ValueError("El comentario esta vacio.")
-    if not project_id or not version_sg_id or not user_id:
+    if parent_note_id is None and (not project_id or not version_sg_id or not user_id):
         raise ValueError("Faltan ids requeridos para crear la nota en Flow.")
+    if parent_note_id is not None and not user_id:
+        raise ValueError("Falta user_id para responder la nota en Flow.")
 
     def progress(percent, message):
         if progress_callback:
             progress_callback(percent, message)
 
     progress(5, "Conectando con Flow...")
-    sg = _connect_to_flow()
+    sg = _connect_to_flow(source)
 
-    progress(20, "Creando nota...")
+    progress(20, "Creando respuesta..." if parent_note_id is not None else "Creando nota...")
+    if parent_note_id is not None:
+        result = sg.create(
+            "Reply",
+            {
+                "entity": {"type": "Note", "id": int(parent_note_id)},
+                "content": content,
+                "user": {"type": "HumanUser", "id": int(user_id)},
+            },
+        )
+        note_id = result.get("id") if result else None
+        if not note_id:
+            raise RuntimeError("Flow no devolvio un id valido para la respuesta.")
+        progress(100, "Respuesta enviada.")
+        return int(note_id)
+
     note_data = {
         "project": {"type": "Project", "id": int(project_id)},
         "content": content,
@@ -185,6 +153,74 @@ def add_comment_to_flow(
         )
         sg.upload("Note", note_id, path)
 
+    progress(100, "Nota enviada.")
+    return int(note_id)
+
+
+def add_comment_to_shotsync(
+    source,
+    project_id,
+    version_sg_id,
+    content,
+    attachment_paths=None,
+    progress_callback=None,
+    parent_note_id=None,
+    shot_id=None,
+    task_id=None,
+    request_key="",
+    run=None,
+):
+    """Envia una nota o una respuesta por la linea de comandos de ShotSync."""
+    content = (content or "").strip()
+    if not content:
+        raise ValueError("El comentario esta vacio.")
+    if not project_id or not version_sg_id:
+        raise ValueError("Faltan project_id o version_sg_id para crear la nota.")
+
+    def progress(percent, message):
+        if progress_callback:
+            progress_callback(percent, message)
+
+    bridge = _get_bridge()
+    name = bridge.label(source)
+    payload = {
+        "project_id": int(project_id),
+        "version_id": int(version_sg_id),
+        "content": content,
+        "client_visible": False,
+    }
+    if parent_note_id is not None:
+        action = "note.reply"
+        payload["parent_note_id"] = int(parent_note_id)
+    else:
+        action = "note.create"
+        if shot_id:
+            payload["shot_id"] = int(shot_id)
+        if task_id:
+            payload["task_id"] = int(task_id)
+
+    paths = list(attachment_paths or [])
+    missing = [path for path in paths if not os.path.isfile(path)]
+    if missing:
+        raise bridge.BridgeError("Attachment not found:\n%s" % "\n".join(missing))
+    uploaded = []
+    for index, path in enumerate(paths, start=1):
+        progress(
+            15 + int((index - 1) * 60 / len(paths)),
+            f"Subiendo adjunto {index}/{len(paths)}...",
+        )
+        uploaded.append(bridge.upload_attachment(source, project_id, path, run=run))
+    if uploaded:
+        payload["attachments"] = uploaded
+
+    progress(85, f"Creando nota en {name}...")
+    answer = bridge.run_command(
+        source, action, payload, idempotency_key=request_key, run=run
+    )
+    data = answer.get("data") if isinstance(answer.get("data"), dict) else answer
+    note_id = data.get("id")
+    if not note_id:
+        raise bridge.BridgeError("%s did not return the id of the note." % name)
     progress(100, "Nota enviada.")
     return int(note_id)
 
@@ -217,6 +253,11 @@ def insert_local_comment(
 
     with sqlite3.connect(db_path) as conn:
         cur = conn.cursor()
+        # El sync en vivo puede haberla traido antes que la respuesta.
+        if cur.execute(
+            "SELECT 1 FROM version_notes WHERE note_sg_id = ?", (int(note_sg_id),)
+        ).fetchone():
+            return
         cur.execute(
             """
             INSERT INTO version_notes
@@ -240,41 +281,190 @@ def insert_local_comment(
         conn.commit()
 
 
-def submit_comment(
+def insert_local_reply(
     db_path,
-    project_id,
+    parent_note_sg_id,
+    reply_sg_id,
+    content,
+    author_name,
+    parent_note_db_id=None,
+    created_on=None,
+):
+    """Refleja un reply creado en la tabla local `version_note_replies` si existe."""
+    created_on = created_on or datetime.now(timezone.utc).astimezone().isoformat(
+        sep=" ", timespec="seconds"
+    )
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        has_table = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='version_note_replies'"
+        ).fetchone()
+        if not has_table:
+            return False
+
+        local_note_id = parent_note_db_id
+        if not local_note_id and parent_note_sg_id is not None:
+            row = cur.execute(
+                "SELECT id FROM version_notes WHERE note_sg_id = ? LIMIT 1",
+                (int(parent_note_sg_id),),
+            ).fetchone()
+            if row:
+                local_note_id = int(row["id"])
+        if not local_note_id:
+            return False
+
+        cur.execute(
+            """
+            INSERT INTO version_note_replies
+              (version_note_id, reply_sg_id, content, created_by, created_on)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(version_note_id, reply_sg_id) DO UPDATE SET
+              content = excluded.content,
+              created_by = excluded.created_by,
+              created_on = excluded.created_on
+            """,
+            (
+                int(local_note_id),
+                int(reply_sg_id),
+                content,
+                author_name or "",
+                created_on,
+            ),
+        )
+        conn.commit()
+        return True
+
+
+def _mirror_local_note(
+    db_path,
     version_db_id,
     version_sg_id,
+    note_id,
+    content,
+    author,
+    attachment_paths=None,
+    parent_note_id=None,
+    parent_note_db_id=None,
+):
+    if not db_path or not os.path.isfile(db_path):
+        _trace("local mirror skipped: db_path missing", db_path)
+        return False
+    try:
+        if parent_note_id is not None:
+            ok = insert_local_reply(
+                db_path,
+                parent_note_id,
+                note_id,
+                content,
+                author,
+                parent_note_db_id=parent_note_db_id,
+            )
+            if not ok:
+                _trace("local reply mirror skipped: parent note not in DB", parent_note_id)
+            return ok
+        if version_db_id and version_sg_id:
+            insert_local_comment(
+                db_path,
+                version_db_id,
+                version_sg_id,
+                note_id,
+                content,
+                author,
+                attachment_paths=attachment_paths or [],
+            )
+            return True
+    except sqlite3.Error as exc:
+        _trace("local mirror warning:", repr(exc))
+    return False
+
+
+def submit_comment(
+    source,
+    version,
     content,
     attachment_paths=None,
     progress_callback=None,
+    parent_note_id=None,
+    parent_note_db_id=None,
+    request_key="",
+    run=None,
 ):
-    _trace("submit_comment started", "project_id=", project_id, "version_sg_id=", version_sg_id)
-    if not is_current_user_reviewer():
-        _trace("submit_comment blocked: current user is not Reviewer")
-        raise RuntimeError("Solo usuarios con rol Reviewer pueden enviar notas a Flow.")
-
-    user = get_current_user(db_path)
-    user_id = user.get("user_id")
-    if not user_id:
-        raise RuntimeError("No se encontro user_id en app_settings de PipeSync.")
-
-    note_id = add_comment_to_flow(
-        project_id,
-        version_sg_id,
-        user_id,
-        content,
-        attachment_paths=attachment_paths or [],
-        progress_callback=progress_callback,
+    """
+    Manda el comentario a la app y a la edicion de donde salio la version, y
+    lo refleja en esa misma base. `version` es la fila que arma
+    ShotGridManager.find_shot(): sus ids son de `source` y de nadie mas.
+    """
+    bridge = _get_bridge()
+    name = bridge.label(source)
+    project_id = version.get("project_sg_id")
+    version_db_id = version.get("version_db_id")
+    version_sg_id = version.get("version_sg_id")
+    _trace(
+        "submit_comment started",
+        "app=", name,
+        "project_id=", project_id,
+        "version_sg_id=", version_sg_id,
+        "parent_note_id=", parent_note_id,
     )
-    author = user.get("user_name") or user.get("user_login") or ""
-    insert_local_comment(
-        db_path,
+
+    session = None
+    if bridge.uses_cli(source):
+        if progress_callback:
+            progress_callback(5, f"Conectando con {name}...")
+        # Comprueba tambien que la app corra en la edicion pedida, antes de
+        # mandar nada.
+        session = bridge.require_session(source, run=run)
+    if not bridge.is_reviewer(source, session=session):
+        _trace("submit_comment blocked: current user is not Reviewer")
+        raise bridge.BridgeError("Only reviewers can send notes to %s." % name)
+
+    user = bridge.current_user(source)
+    author = (
+        user.get("user_name")
+        or (session or {}).get("person_name")
+        or user.get("user_login")
+        or ""
+    )
+
+    if bridge.uses_cli(source):
+        note_id = add_comment_to_shotsync(
+            source,
+            project_id,
+            version_sg_id,
+            content,
+            attachment_paths=attachment_paths,
+            progress_callback=progress_callback,
+            parent_note_id=parent_note_id,
+            shot_id=version.get("shot_sg_id"),
+            task_id=version.get("task_sg_id"),
+            request_key=request_key,
+            run=run,
+        )
+    else:
+        if not user.get("user_id"):
+            raise bridge.BridgeError(
+                "Your user is not known yet in %s. Sync it and try again." % name
+            )
+        note_id = add_comment_to_flow(
+            source,
+            project_id,
+            version_sg_id,
+            user["user_id"],
+            content,
+            attachment_paths=attachment_paths,
+            progress_callback=progress_callback,
+            parent_note_id=parent_note_id,
+        )
+    _mirror_local_note(
+        source.db_path,
         version_db_id,
         version_sg_id,
         note_id,
         content,
         author,
         attachment_paths=attachment_paths or [],
+        parent_note_id=parent_note_id,
+        parent_note_db_id=parent_note_db_id,
     )
     return note_id

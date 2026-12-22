@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  SecureConfig_Reader v1.03 | Lega
+  SecureConfig_Reader v1.04 | Lega
 
-  Lee config.secure de PipeSync para credenciales/roles de Flow.
+  Lee config.secure de PipeSync o ShotSync, del perfil que se le pida.
 
+  v1.04: El perfil es un argumento: cada edicion (Studio o Client) lee el
+         suyo. Sin argumento sigue siendo PipeSync.
   v1.03: Actualiza las referencias documentales a las carpetas privadas
          Flow Rev y Flow S3 de HieroTools.
   v1.02: Agrega trazas no sensibles para diagnosticar lectura de config.secure.
@@ -61,50 +63,32 @@ def debug_print(message):
         print(f"[SecureConfig_Reader] {message}")
 
 
-def get_config_path():
+def get_profile_dir(profile="PipeSync", root=None):
+    """
+    La carpeta del perfil de una app LGA y de una edicion ("PipeSync",
+    "PipeSyncClient", "ShotSync"...). `root` reemplaza la carpeta LGA del
+    sistema: %APPDATA%\\LGA, ~/Library/Application Support/LGA o ~/.config/LGA.
+    """
+    if root:
+        return Path(root) / profile
+    if sys.platform == "win32":
+        app_data = os.getenv("APPDATA")  # APPDATA ya apunta a Roaming
+        if not app_data:
+            raise RuntimeError("Variable de entorno APPDATA no encontrada")
+        return Path(app_data) / "LGA" / profile
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "LGA" / profile
+    return Path.home() / ".config" / "LGA" / profile
+
+
+def get_config_path(profile="PipeSync", root=None):
     """Obtiene la ruta del archivo de configuración segura."""
-    # En Windows: %APPDATA%\LGA\PipeSync\config.secure
-    if sys.platform == "win32":
-        app_data = os.getenv("APPDATA")  # APPDATA ya apunta a Roaming
-        if not app_data:
-            raise RuntimeError("Variable de entorno APPDATA no encontrada")
-        return Path(app_data) / "LGA" / "PipeSync" / "config.secure"
-    # En macOS: ~/Library/Application Support/LGA/PipeSync/config.secure
-    elif sys.platform == "darwin":
-        return (
-            Path.home()
-            / "Library"
-            / "Application Support"
-            / "LGA"
-            / "PipeSync"
-            / "config.secure"
-        )
-    # En Linux: ~/.config/LGA/PipeSync/config.secure
-    else:
-        return Path.home() / ".config" / "LGA" / "PipeSync" / "config.secure"
+    return get_profile_dir(profile, root) / "config.secure"
 
 
-def get_key_path():
+def get_key_path(profile="PipeSync", root=None):
     """Obtiene la ruta del archivo de clave."""
-    # En Windows: %APPDATA%\LGA\PipeSync\.key
-    if sys.platform == "win32":
-        app_data = os.getenv("APPDATA")  # APPDATA ya apunta a Roaming
-        if not app_data:
-            raise RuntimeError("Variable de entorno APPDATA no encontrada")
-        return Path(app_data) / "LGA" / "PipeSync" / ".key"
-    # En macOS: ~/Library/Application Support/LGA/PipeSync/.key
-    elif sys.platform == "darwin":
-        return (
-            Path.home()
-            / "Library"
-            / "Application Support"
-            / "LGA"
-            / "PipeSync"
-            / ".key"
-        )
-    # En Linux: ~/.config/LGA/PipeSync/.key
-    else:
-        return Path.home() / ".config" / "LGA" / "PipeSync" / ".key"
+    return get_profile_dir(profile, root) / ".key"
 
 
 def get_system_identifier():
@@ -140,9 +124,9 @@ def generate_key():
     return hashlib.sha256(system_id.encode()).digest()
 
 
-def get_encryption_key():
+def get_encryption_key(profile="PipeSync", root=None):
     """Obtiene la clave de encriptación."""
-    key_path = get_key_path()
+    key_path = get_key_path(profile, root)
 
     if key_path.exists():
         # Eliminado log detallado
@@ -176,11 +160,11 @@ def decrypt(encrypted_text, key):
         return ""
 
 
-def read_secure_config():
-    """Lee la configuración segura y devuelve un diccionario con los valores."""
+def read_secure_config(profile="PipeSync", root=None):
+    """Lee la configuración segura de un perfil y devuelve un diccionario."""
     try:
         _trace("read_secure_config started")
-        config_path = get_config_path()
+        config_path = get_config_path(profile, root)
         _trace("config_path=", config_path, "exists=", config_path.exists())
         debug_print(
             f"[SecureConfig_Reader::read_secure_config] Ruta de configuración segura: {config_path}"
@@ -194,7 +178,7 @@ def read_secure_config():
 
         # Obtener la clave de encriptación
         _trace("getting encryption key")
-        key = get_encryption_key()
+        key = get_encryption_key(profile, root)
         _trace("encryption key length=", len(key) if key else 0)
 
         # Leer el archivo encriptado

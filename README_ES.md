@@ -49,7 +49,7 @@ La elección se guarda **fuera del pack**, en **%APPDATA%\LGA\ToolPack\Enabled.i
 <br><br>
 <img src="Doc_Media/read_n_write.svg" alt="READ n WRITE" width="262" height="33">
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Media manager v2.60 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Media manager v2.61 | Lega
 
 Para revisar y ordenar toda la media del proyecto de forma rápida.<br>
 Al ejecutarlo escanea las carpetas configuradas como scan locations y todas las rutas de los nodos Read del script, mostrando el estado de cada archivo como OK, Offline, Outside o Unused para poder decidir si relinkear, copiar o borrar.<br><br>
@@ -62,7 +62,7 @@ Al ejecutarlo escanea las carpetas configuradas como scan locations y todas las 
 - <strong>Reveal:</strong> (Alt+R) Abre la carpeta de la media con el explorador de archivos del sistema.
 - <strong>Relink:</strong> (Alt+L) Abre una ventana para elegir una ubicación para buscar un archivo que está marcado como offline. Busca en las carpeta y subcarpetas hasta encontrar un match, y cambia la ruta del Read por la ruta encontrada. El browser abre en la <strong>última carpeta que usaste</strong>, aunque haya sido en otra sesión; si esa carpeta ya no existe sube de a un nivel hasta la primera que exista.
 - <strong>Copy to:</strong> (Alt+C) Copia la media seleccionada al destino elegido y cambia la ruta del Read por la ruta donde fue copiado. Sólo se habilita para archivos marcados como Outside. Los destinos del menú son las locations que tengan tildado <em>Copy to</em> en los Settings, en ese orden, y cada una se dispara con Alt + la letra de su atajo. Si la ruta de un destino tiene comodín y resuelve a ninguna carpeta o a varias, avisa y no copia: elegir una sería adivinar.
-- <strong>Download:</strong> (Alt+D) Pide a Wasabi el archivo o la secuencia de cada fila seleccionada: la misma ruta que muestra la fila, sin buscar versiones más altas. Lo hace a través de FileManager S3 o, si no está instalado, de PipeSync, que acepta el mismo comando; el botón aparece sólo si hay alguna de las dos. La descarga se sigue desde el Activity tab de esa app, y al terminar un Rescan actualiza la tabla.
+- <strong>Download:</strong> (Alt+D) Pide a Wasabi el archivo o la secuencia de cada fila seleccionada: la misma ruta que muestra la fila, sin buscar versiones más altas. Lo hace a través de FileManager S3 o, si no está instalado, de ShotSync o PipeSync, que aceptan el mismo comando; el botón aparece sólo si hay alguna disponible. La descarga se sigue desde el Activity tab de esa app, y al terminar un Rescan actualiza la tabla.
 - <strong>Delete:</strong> (Alt+Backspace) Manda los archivos seleccionados a la papelera. Funciona con selección múltiple de filas.
 - <strong>Reload All Reads:</strong> Abajo a la derecha, a la izquierda de <em>Rescan</em>. Le dice a Nuke que relea de disco todos los nodos que leen archivos —cualquiera que tenga el botón <em>Reload</em> en sus propiedades, no sólo los Read— y después vuelve a escanear. Sirve para cuando terminó un render y el Read sigue mostrando el cache viejo, o los frames que faltaban ya están y el nodo los sigue dando por ausentes.
 - <strong>Collect:</strong> Copia el script y toda la media que usa a una carpeta nueva, y <strong>reproduce ahí la estructura del shot</strong>: las mismas carpetas que definen el Shot folder y las Scan locations de los Settings, con el <code>.nk</code> en su misma posición relativa. Por eso el script colectado resuelve su propio shot y sus propias locations, y abrir el Media Manager sobre él lee el collect y no el shot original. Es el único botón que no trabaja sobre la selección sino sobre el script entero, y por eso va aparte y sin atajo. Si la carpeta de destino ya existe y no está vacía, avisa cuántos archivos y carpetas hay adentro antes de copiar: Collect no la limpia, así que ese contenido se queda y aparece en el próximo escaneo junto con lo colectado.<br>
@@ -134,7 +134,7 @@ Genera un nodo Read a partir de la ruta y archivo del nodo Write seleccionado.
 
 
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Open in Shot Player v1.01 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Open in Shot Player v1.02 | Lega
 
 Abre en LGA Shot Player la media del nodo Read seleccionado.
 <br><br>
@@ -222,10 +222,10 @@ Revela la ubicación del archivo de un nodo Read o Write seleccionado en el Expl
 
 
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show in Flow v2.0 - 2024 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show in Flow v2.53 | Lega
 
-Abre la URL, revela en el internet browser la ubicación de la task comp del shot que pertenece al script/proyecto actual. Se puede elegir si hacerlo desde el browser por defecto o desde uno específico.<br>
-Para el login completar la información en los settings del ToolPack.
+Abre la URL, revela en el internet browser la página de la task del shot en ShotSync (cuando el proyecto está ahí) o en Flow (cuando está en PipeSync). Se puede elegir si hacerlo desde el browser por defecto o desde uno específico.<br>
+Para el login en Flow completar la información en los settings del ToolPack; los proyectos de ShotSync usan automáticamente la sesión activa de ShotSync.
 <br><br>
 <img src="Doc_Media/show_in_flow_shortcut.svg" alt="Show in Flow shortcut" width="205" height="43">
 
@@ -233,11 +233,11 @@ Para el login completar la información en los settings del ToolPack.
 
 
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show Flow Notes v1.0 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show Flow Notes v1.10 | Lega
 
-Muestra en una ventana la informacion del shot y los comentarios/versiones de la task correspondiente, tomando el shot desde el nombre del script/proyecto actual de Nuke.<br>
+Muestra en una ventana la información del shot y los comentarios/versiones de la task correspondiente, tomando el shot desde el Read seleccionado o del script actual de Nuke.<br>
 Si el nombre del script incluye `_roto_` o `_cleanup_`, usa esa task. Si no, busca la task comp por defecto.<br>
-Esta herramienta solo funciona leyendo la DB local de la app PipeSync, que es propietaria del estudio. Fuera de ese entorno no tiene datos para consultar.
+Esta herramienta lee dinámicamente la DB local de ShotSync o PipeSync según el proyecto activo. Fuera de ese entorno no tiene datos para consultar.
 <br><br>
 <img src="Doc_Media/show_flow_notes_shortcut.svg" alt="Show Flow Notes shortcut" width="265" height="43">
 

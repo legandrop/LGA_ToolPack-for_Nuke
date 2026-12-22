@@ -33,7 +33,7 @@ def _info(knob, path, node_class="Read", role=nf.ROLE_INPUT, is_folder=False):
 
 # El caso real que motivo el cambio: un CopyCat con sus dos knobs y un
 # Inference apuntando a OTRO checkpoint de la misma carpeta.
-CARPETA = "N:/VFX-ERSO/000/ERSO_5076_0400_SUP/Comp/2_prerenders/CopyCat/"
+CARPETA = "N:/VFX-PROJA/000/PROJA_5076_0400_SUP/Comp/2_prerenders/CopyCat/"
 READ_NODE_INFO = {
     "Read1": [_info("file", "T:/proj/shot/comp/plate.%04d.exr")],
     "CopyCat2": [
@@ -190,7 +190,7 @@ class TestCarpetasDeNodo(unittest.TestCase):
         adentro = _normalizar(CARPETA + "Training_260909_112302.1.png").rsplit("/", 1)[0]
         self.assertTrue(adentro == clave or adentro.startswith(clave + "/"))
 
-        afuera = _normalizar("N:/VFX-ERSO/000/ERSO_5076_0400_SUP/_input/plate.mov")
+        afuera = _normalizar("N:/VFX-PROJA/000/PROJA_5076_0400_SUP/_input/plate.mov")
         afuera = afuera.rsplit("/", 1)[0]
         self.assertFalse(afuera == clave or afuera.startswith(clave + "/"))
 

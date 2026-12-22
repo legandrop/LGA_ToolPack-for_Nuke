@@ -1,10 +1,13 @@
 """
 _______________________________________________________________________
 
-  LGA_MediaManager_FileScanner v2.60 | Lega
+  LGA_MediaManager_FileScanner v2.61 | Lega
 
   Escaneo del proyecto, tabla de medias y relink de archivos offline.
 
+  v2.61: El tooltip y los avisos de Download nombran la app con que se va a
+         descargar, y un proyecto del lado client se pide a la app de ese
+         lado. Si no se sabe de que lado es, avisa y no pide nada.
   v2.60: Collect avisa cuando el destino ya existe y tiene archivos,
          con cuantos y en cuantas carpetas. Copia adentro sin limpiar,
          asi que ese contenido se queda y el proximo escaneo del script
@@ -516,6 +519,7 @@ import LGA_MediaManager_config as mm_config
 import LGA_MediaManager_paths as mm_paths
 from LGA_MediaManager_config import get_read_path
 import LGA_MediaManager_download as mm_download
+import LGA_ShotSync_Bridge as shotsync_bridge
 import LGA_NodeFiles as node_files
 import LGA_MediaManager_collect as mm_collect
 
@@ -536,7 +540,7 @@ TOOLTIPS = {
     "copy_to": "Copia a una de las locations con Copy to",
     "download": (
         "Descarga desde Wasabi el archivo o la secuencia de cada fila\n"
-        "seleccionada, con FileManager S3 o PipeSync"
+        "seleccionada, con %s"
     ),
     "delete": "Manda el archivo a la papelera",
     "collect": (
@@ -1107,7 +1111,7 @@ class FileScanner(QWidget):
         # Con que se descarga desde Wasabi, o None si no hay boton Download.
         # Se resuelve al abrir la tool por primera vez -el modulo lo cachea
         # por sesion- mirando si esta instalado FileManager S3 y, si no,
-        # PipeSync studio. Son un JSON, una clave del registro y unos pocos
+        # ShotSync o PipeSync studio. Son un JSON, una clave del registro y unos pocos
         # exists(): no vale un worker.
         self.download_target = None
         try:
@@ -1212,14 +1216,15 @@ class FileScanner(QWidget):
             "Copy to…", "folder-input", "Alt + C", TOOLTIPS["copy_to"]
         )
         # Download existe solo si hay con que descargar: FileManager S3 o, en
-        # su defecto, PipeSync studio, que entiende el mismo CLI. En una
-        # maquina sin ninguna de las dos la barra queda como estaba.
+        # su defecto, ShotSync o PipeSync studio, que entienden el mismo CLI.
+        # En una maquina sin ninguna la barra queda como estaba.
         # Se lleva Alt+D, asi que Delete pasa a Alt+Backspace: la tecla de
         # borrar, escrita con su glifo en el cartel del atajo.
         self.download_button = None
         if self.download_target is not None:
             self.download_button = self._make_toolbar_button(
-                "Download", "download", "Alt + D", TOOLTIPS["download"]
+                "Download", "download", "Alt + D",
+                TOOLTIPS["download"] % self.download_target.app.name,
             )
         self.delete_button = self._make_toolbar_button(
             "Delete", "trash-2", "Alt + %s" % BACKSPACE_GLYPH, TOOLTIPS["delete"],
@@ -3827,7 +3832,7 @@ class FileScanner(QWidget):
         Pide a Wasabi el archivo o la secuencia de cada fila seleccionada.
 
         Es el Download Clip de HieroTools sin el modo latest: se le manda a
-        FileManager S3 -o a PipeSync, que acepta los mismos flags- exactamente
+        FileManager S3 -o a ShotSync o PipeSync, con los mismos flags- exactamente
         la ruta que muestra la fila -la carpeta si es una secuencia, el
         archivo si es suelto- y el CLI resuelve la correspondencia con el
         bucket a partir de la raiz VFX-. Todo va en una sola llamada, y la
@@ -3846,15 +3851,25 @@ class FileScanner(QWidget):
             debug_print(
                 "Download: se omite %s (%s)" % (ruta, motivo), level="warning"
             )
+        # Un proyecto del lado client se baja con la app de ese lado. Si no se
+        # sabe de que lado es, no se pide nada.
+        try:
+            app, contexto = shotsync_bridge.resolve_download(
+                target, plan.folders + plan.files
+            )
+        except shotsync_bridge.BridgeError as error:
+            debug_print("Download: %s" % error, level="warning")
+            show_warning(self, "Download", str(error))
+            return
         comando = mm_download.build_download_command(
-            target.app, plan.folders, plan.files
+            app, plan.folders, plan.files, contexto
         )
         if comando is None:
             show_warning(
                 self,
                 "Download",
                 "None of the selected paths can be downloaded: %s\n"
-                "only resolves paths under a VFX- project root." % target.app.name,
+                "only resolves paths under a VFX- project root." % app.name,
             )
             return
 
@@ -3862,26 +3877,26 @@ class FileScanner(QWidget):
             mm_download.launch(comando)
         except (OSError, subprocess.SubprocessError) as error:
             debug_print(
-                "No se pudo ejecutar %s: %s" % (target.app.name, error), level="error"
+                "No se pudo ejecutar %s: %s" % (app.name, error), level="error"
             )
             show_warning(
                 self,
                 "Download",
                 "%s could not be started. Check the installation and try again."
-                % target.app.name,
+                % app.name,
             )
             return
 
         debug_print(
             "%s iniciado: %d secuencia(s), %d archivo(s), %d omitida(s)"
-            % (target.app.name, len(plan.folders), len(plan.files), len(plan.skipped))
+            % (app.name, len(plan.folders), len(plan.files), len(plan.skipped))
         )
         if plan.skipped:
             show_warning(
                 self,
                 "Download",
                 "%d selected row(s) were skipped: %s only resolves\n"
-                "paths under a VFX- project root." % (len(plan.skipped), target.app.name),
+                "paths under a VFX- project root." % (len(plan.skipped), app.name),
             )
 
     def reveal_in_explorer(self, file_path):

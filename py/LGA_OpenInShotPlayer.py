@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_OpenInShotPlayer v1.01 | Lega
+  LGA_OpenInShotPlayer v1.02 | Lega
 
   Abre la media del Read seleccionado en LGA Shot Player.
 
+  v1.02: El aviso de que falta el player nombra la app que esta instalada
+         (ShotSync o PipeSync), que es de donde se instala.
   v1.01: Suma shortcut multiplataforma desde el menu: Ctrl+Alt+Shift+P
          en Windows y Command+Alt+Shift+P en macOS.
   v1.00: Version inicial: resuelve el registro compartido de LGA, evalua
@@ -456,9 +458,12 @@ def main(nuke_module=None, popen=subprocess.Popen, installer_resolver=None):
     resolver = installer_resolver or resolve_shot_player
     installation = resolver()
     if installation is None:
+        from LGA_MediaManager_download import lga_host_name
+
         _show_warning(
             TOOL_TITLE,
-            "LGA Shot Player is not installed. Install it from the LGA Updates card in PipeSync.",
+            "LGA Shot Player is not installed. Install it from the LGA Updates card in %s."
+            % lga_host_name(),
         )
         return False
 

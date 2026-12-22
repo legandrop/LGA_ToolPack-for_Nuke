@@ -49,7 +49,7 @@ Your choice is saved **outside the pack**, in **%APPDATA%\LGA\ToolPack\Enabled.i
 <br><br>
 <img src="Doc_Media/read_n_write.svg" alt="READ n WRITE" width="262" height="33">
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Media manager v2.60 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Media manager v2.61 | Lega
 
 To quickly review and organize all of the project's media.<br>
 When run, it scans the folders configured as scan locations and every path in the script's Read nodes, showing the status of each file as OK, Offline, Outside or Unused so you can decide whether to relink, copy or delete.<br><br>
@@ -62,7 +62,7 @@ When run, it scans the folders configured as scan locations and every path in th
 - <strong>Reveal:</strong> (Alt+R) Opens the media's folder in the system file browser.
 - <strong>Relink:</strong> (Alt+L) Opens a window to choose a location to search for a file that is marked as offline. It searches the folder and its subfolders until it finds a match, and changes the Read's path to the path it found. The browser opens in the <strong>last folder you used</strong>, even if that was in another session; if that folder no longer exists, it goes up one level at a time until it reaches the first one that does.
 - <strong>Copy to:</strong> (Alt+C) Copies the selected media to the chosen destination and changes the Read's path to the path where it was copied. Only enabled for files marked as Outside. The destinations in the menu are the locations that have <em>Copy to</em> checked in the Settings, in that order, and each one is triggered with Alt + the letter of its shortcut. If a destination's path has a wildcard and resolves to no folder or to several, it warns you and doesn't copy: picking one would be guessing.
-- <strong>Download:</strong> (Alt+D) Requests from Wasabi the file or sequence of each selected row: the same path the row shows, without looking for higher versions. It does this through FileManager S3 or, if that isn't installed, through PipeSync, which accepts the same command; the button only appears if either of the two is available. You follow the download from that app's Activity tab, and when it finishes a Rescan updates the table.
+- <strong>Download:</strong> (Alt+D) Requests from Wasabi the file or sequence of each selected row: the same path the row shows, without looking for higher versions. It does this through FileManager S3 or, if that isn't installed, through ShotSync or PipeSync, which accept the same command; the button only appears if one of them is available. You follow the download from that app's Activity tab, and when it finishes a Rescan updates the table.
 - <strong>Delete:</strong> (Alt+Backspace) Sends the selected files to the trash. Works with multiple row selection.
 - <strong>Reload All Reads:</strong> Bottom right, to the left of <em>Rescan</em>. Tells Nuke to reload from disk every node that reads files —anything with a <em>Reload</em> button in its properties, not just Reads— and then scans again. Useful when a render has finished and the Read is still showing the old cache, or when the missing frames are now there and the node still reports them as absent.
 - <strong>Collect:</strong> Copies the script and all the media it uses to a new folder, and <strong>recreates the shot structure there</strong>: the same folders that define the Shot folder and the Scan locations in the Settings, with the <code>.nk</code> in the same relative position. That way the collected script resolves its own shot and its own locations, and opening the Media Manager on it reads the collect and not the original shot. It is the only button that doesn't work on the selection but on the entire script, which is why it sits apart and has no shortcut. If the destination folder already exists and is not empty, it says how many files and folders are in there before copying: Collect does not clear it, so that content stays and shows up in the next scan along with the collected media.<br>
@@ -134,7 +134,7 @@ Creates a Read node from the path and file of the selected Write node.
 
 
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Open in Shot Player v1.01 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Open in Shot Player v1.02 | Lega
 
 Opens in LGA Shot Player the media of the selected Read node.
 <br><br>
@@ -222,10 +222,10 @@ Reveals the file location of a selected Read or Write node in Windows Explorer. 
 
 
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show in Flow v2.0 - 2024 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show in Flow v2.53 | Lega
 
-Opens the URL, revealing in the web browser the location of the comp task for the shot that the current script/project belongs to. You can choose whether to use the default browser or a specific one.<br>
-For the login, fill in the information in the ToolPack settings.
+Opens the URL, revealing in the web browser the page of the shot's task in ShotSync (when the project is there) or in Flow (when it is in PipeSync). You can choose whether to use the default browser or a specific one.<br>
+For Flow login, fill in the information in the ToolPack settings; ShotSync projects use the active ShotSync session automatically.
 <br><br>
 <img src="Doc_Media/show_in_flow_shortcut.svg" alt="Show in Flow shortcut" width="205" height="43">
 
@@ -233,11 +233,11 @@ For the login, fill in the information in the ToolPack settings.
 
 
 
-## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show Flow Notes v1.0 | Lega
+## <img src="Doc_Media/image7.png" alt="" width="6" height="16" style="margin-right:3px;"> Show Flow Notes v1.10 | Lega
 
-Shows in a window the shot information and the comments/versions of the corresponding task, taking the shot from the name of the current Nuke script/project.<br>
+Shows in a window the shot information and the comments/versions of the corresponding task, taking the shot from the selected Read node or the current Nuke script.<br>
 If the script name includes `_roto_` or `_cleanup_`, it uses that task. Otherwise it looks for the comp task by default.<br>
-This tool only works by reading the local DB of the PipeSync app, which is proprietary to the studio. Outside that environment it has no data to query.
+This tool reads the local SQLite database of ShotSync or PipeSync dynamically according to the active project. Outside that environment it has no data to query.
 <br><br>
 <img src="Doc_Media/show_flow_notes_shortcut.svg" alt="Show Flow Notes shortcut" width="265" height="43">
 

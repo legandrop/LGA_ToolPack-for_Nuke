@@ -5,7 +5,7 @@
 
 ## 1. Objetivo
 
-Implementar en `LGA_showFlowNotes` una funcion oculta para usuarios reviewers: agregar un boton `Add Comment` en el header de cada version, abrir un popover de comentario, enviar la nota a Flow, adjuntar imagenes opcionales, insertar la nota en la DB local de PipeSync y refrescar el popover de notas.
+Implementar en `LGA_showFlowNotes` una funcion oculta para usuarios reviewers: agregar un boton `Add Comment` en el header de cada version, abrir un popover de comentario, enviar la nota a la app de donde salio la version (ShotSync por su linea de comandos, o Flow si es PipeSync), adjuntar imagenes opcionales, reflejarla en esa misma DB local y refrescar el popover de notas.
 
 Esta funcion no debe documentarse en el `README.md` publico del ToolPack ni agregarse al changelog/header visible del script, porque no es una funcionalidad pensada para artistas.
 
@@ -16,35 +16,21 @@ Esta funcion no debe documentarse en el `README.md` publico del ToolPack ni agre
    - si aparece `_roto_`, usa `roto`;
    - si aparece `_cleanup_`, usa `cleanup`;
    - en cualquier otro caso, usa `comp`.
-3. El popover muestra versiones y notas desde la DB local de PipeSync.
-4. Si el usuario actual es reviewer segun la misma logica de PipeSync C++, cada version muestra un boton `Add Comment`.
+3. La ventana muestra versiones y notas desde la DB local de la app y la edicion que resuelve `LGA_ShotSync_Bridge` (ver `LGA_showFlowNotes.md`, seccion 3).
+4. Si el usuario actual puede comentar (seccion 3), cada version muestra un boton `Add Comment`. El dialogo dice a que app va.
 5. El boton abre un popover para escribir comentario y elegir adjuntos `.jpg`, `.jpeg` o `.png`.
 6. Al enviar:
-   - crea una entidad `Note` en Flow vinculada a la `Version`;
-   - sube los adjuntos a la `Note`;
-   - inserta la nota en `version_notes` de la DB local;
+   - con ShotSync, comprueba la sesion y la edicion, sube los adjuntos y crea la nota por la linea de comandos;
+   - con PipeSync, crea la `Note` en Flow vinculada a la `Version` y le sube los adjuntos;
+   - inserta la nota en `version_notes` de la misma DB de donde salio la version, si el sync no la trajo antes;
    - refresca la UI para que la nota nueva aparezca sin reiniciar Nuke.
 
-## 3. Decision sobre reviewers
+## 3. Quien ve el boton
 
-La implementacion debe replicar el comportamiento del C++ de PipeSync:
+`LGA_ShotSync_Bridge.is_reviewer(source, session)`:
 
-- El boton `Add Comment` se habilita por rol interno `SpecialUsers::Reviewer`.
-- Ese rol se determina desde el login de Flow del usuario.
-- No se debe usar `Flow.PermissionGroup` para decidir si aparece el boton.
-
-Motivo: en PipeSync C++ `PermissionGroup` se lee, pero no controla el boton. El boton usa:
-
-```cpp
-QString flowLogin = SecureConfig::getInstance().getFlowLogin();
-bool isReviewer = SpecialUsers::getRolesForUser(flowLogin).contains(SpecialUsers::Reviewer);
-```
-
-Para paridad con PipeSync, el ToolPack debe tener la misma lista de usuarios reviewers o una funcion equivalente.
-
-Python no puede consultar directamente el `QMap` hardcodeado dentro del binario C++ de PipeSync. La forma practica para `v1.01` es copiar esa lista en el helper Python y documentar que debe mantenerse sincronizada con `SpecialUsers.cpp`. Una alternativa mas limpia a futuro seria mover esos roles a un archivo compartido o a una tabla/config comun que lean tanto C++ como Python, pero hoy esa fuente compartida no existe.
-
-La config segura del usuario guarda `Flow.Login` y `Flow.PermissionGroup`, entre otros valores. No guarda el rol interno `SpecialUsers::Reviewer`.
+- **ShotSync:** los roles de la persona en `flow_users` (`pipesync_stats.db`, columna `roles_json`; `roles` en ShotPipe). Pueden comentar reviewer, reviewer3d, master, producer y coordinator. Al abrir la ventana se lee solo del disco; al enviar se suman los roles que devuelve `--session-info`. El permiso final lo decide el servidor.
+- **PipeSync:** `Flow.SpecialRoles` del `config.secure` de esa edicion, que tiene que incluir `Reviewer`. No se usa `Flow.PermissionGroup`.
 
 ## 4. Archivos a modificar o crear
 
@@ -68,14 +54,14 @@ Responsabilidades:
 
 `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_showFlowNotes_AddComment.py`
 
-Responsabilidades propuestas:
+Responsabilidades:
 
-- `is_current_user_reviewer(db_path)`: obtiene el login actual y evalua la lista de reviewers de PipeSync.
-- `get_current_user(db_path)`: lee `user_id`, `user_login` y `user_name` desde `app_settings`.
-- `add_comment_to_flow(project_id, version_sg_id, user_id, content, attachment_paths, progress_callback=None)`: crea la `Note` en Flow y sube adjuntos.
-- `insert_local_comment(db_path, version_db_id, version_sg_id, note_sg_id, content, author_name, attachment_paths, created_on=None)`: inserta la nota en `version_notes`.
+- `submit_comment(source, version, content, ...)`: permisos, envio y copia local. `source` es de donde salio la version y no se vuelve a elegir.
+- `add_comment_to_shotsync(...)`: adjuntos con `--upload-file` y nota con `--cmd note.create` (o `note.reply`). Un adjunto que falta corta el envio.
+- `add_comment_to_flow(...)`: envio con `shotgun_api3` y las credenciales del perfil de PipeSync de esa edicion.
+- `insert_local_comment(...)` / `insert_local_reply(...)`: la copia en `version_notes` o `version_note_replies`. Una nota que el sync ya trajo no se repite.
 
-Este helper debe usar el `shotgun_api3` que ya existe dentro del ToolPack.
+El dialogo manda una clave de idempotencia que se mantiene si se reintenta el mismo comentario: si el primer intento llego y se perdio la respuesta, ShotSync no crea la nota dos veces. Con Flow no existe esa proteccion.
 
 ### API Flow local
 
@@ -88,16 +74,13 @@ Uso esperado:
 
 ### Secure config
 
-`C:\Users\leg4-pc\.nuke\Python\Startup\LGA_NKS_Shared\SecureConfig_Reader.py`
+`C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\SecureConfig_Reader.py`
 
-Uso esperado:
+- `read_secure_config(profile, root)`: el perfil es el de la edicion elegida (`PipeSync`, `PipeSyncClient`, `ShotSync`...).
 
-- copiar o reutilizar la funcion estable que obtiene credenciales de Flow;
-- evitar duplicar comportamiento si el import compartido funciona correctamente desde Nuke.
+### DB local
 
-### DB local de PipeSync usada por ToolPack
-
-`C:\Portable\LGA\PipeSync\cache\pipesync.db`
+`pipesync.db` en la cache de la app elegida (`LGA_showFlowNotes.md`, seccion 3).
 
 Tablas relevantes:
 
@@ -121,7 +104,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 Valores:
 
 - `version_id`: id local de `versions.id`;
-- `note_sg_id`: id de la `Note` creada en Flow;
+- `note_sg_id`: id que devolvio ShotSync o Flow. El sync reconoce la nota por este numero;
 - `content`: comentario escrito;
 - `created_by`: `user_name` de `app_settings` o fallback al login;
 - `created_on`: fecha/hora actual;
@@ -199,7 +182,9 @@ Validacion manual en Nuke:
   - `NukeOperations.process_current_script`
   - `main`
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_showFlowNotes_AddComment.py`
-  - helper nuevo planificado
+  - `submit_comment`, `add_comment_to_shotsync`, `add_comment_to_flow`, `insert_local_comment`, `insert_local_reply`
+- `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_ShotSync_Bridge.py`
+  - `is_reviewer`, `require_session`, `run_command`, `upload_attachment`
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_showInlFlow.py`
   - patron de import de `shotgun_api3`
 - `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\shotgun_api3`
@@ -237,8 +222,5 @@ Validacion manual en Nuke:
 
 ### Configuracion y DB
 
-- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_NKS_Shared\SecureConfig_Reader.py`
+- `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\SecureConfig_Reader.py`
   - `read_secure_config`
-  - `get_flow_credentials`
-- `C:\Portable\LGA\PipeSync\cache\pipesync.db`
-  - DB local real que debe leer/escribir el ToolPack

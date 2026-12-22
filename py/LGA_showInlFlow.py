@@ -1,9 +1,15 @@
 """
 _____________________________________________________________________________________________________
 
-  LGA_showInFlow v2.52 | Lega
-  Abre la URL de la task Comp del shot, tomando la informacion del nombre del script
+  LGA_showInFlow v2.53 | Lega
+  Abre la pagina web de la task del shot, en ShotSync o en Flow segun de
+  donde salga el proyecto, a partir del nombre del script activo.
 
+  v2.53: Funciona con ShotSync. LGA_ShotSync_Bridge decide de que app y de
+         que edicion sale el proyecto. Con ShotSync abre su pagina, sin
+         credenciales; con PipeSync Client, el Flow de ese perfil y no el del
+         estudio; con PipeSync Studio sigue como antes. Tambien entiende
+         scripts con rutas de Windows abiertos en macOS.
   v2.52: El error de main() pasa al helper LGA_UI_MessageBox_ToolPack
          (show_error) con fallback a nuke.message. El aviso de
          credenciales de threaded_function() se queda en nuke.message:
@@ -14,22 +20,50 @@ ________________________________________________________________________________
 import os
 import sys
 import re
+import sqlite3
 import platform
-import nuke
 import webbrowser
 import threading
 import subprocess
-import base64  # Importar base64
-import binascii  # Importar binascii para la excepcion
+import base64
+import binascii
+
+try:
+    import nuke
+except ImportError:
+    nuke = None
 
 # Variable global para controlar el debug
-DEBUG = False  # Poner en False para desactivar los mensajes de debug
+DEBUG = False
 
 
-# Funcion debug_print
 def debug_print(*message):
     if DEBUG:
         print(*message)
+
+
+def _ensure_toolpack_py_path():
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    return script_dir
+
+
+def _get_bridge():
+    _ensure_toolpack_py_path()
+    import LGA_ShotSync_Bridge as bridge
+
+    return bridge
+
+
+def _import_shotgun_api3():
+    script_dir = _ensure_toolpack_py_path()
+    shotgun_api_path = os.path.join(script_dir, "shotgun_api3")
+    if shotgun_api_path not in sys.path:
+        sys.path.append(shotgun_api_path)
+    import shotgun_api3
+
+    return shotgun_api3
 
 
 def get_user_config_dir():
@@ -44,10 +78,9 @@ def get_user_config_dir():
         if not config_path:
             debug_print("Error: No se pudo encontrar la variable de entorno APPDATA.")
             return None
-    elif system == "Darwin":  # macOS
+    elif system == "Darwin":
         config_path = os.path.expanduser("~/Library/Application Support")
     else:
-        # Para otros sistemas, usar el directorio home como fallback
         config_path = os.path.expanduser("~/.config")
         debug_print(
             f"Sistema no reconocido ({system}), usando ~/.config como fallback."
@@ -56,22 +89,11 @@ def get_user_config_dir():
     return config_path
 
 
-# Agregar la ruta de la carpeta shotgun_api3 al sys.path
-script_dir = os.path.dirname(os.path.abspath(__file__))
-shotgun_api_path = os.path.join(script_dir, "shotgun_api3")
-sys.path.append(shotgun_api_path)
-
-# Ahora importamos shotgun_api3
-import shotgun_api3
-
-# Constantes para el archivo de configuracion
-CONFIG_FILE_NAME = "ShowInFlow.dat"  # Cambiar extension a .dat
-# Ya no se necesita CONFIG_SECTION
-CONFIG_URL_KEY = "shotgrid_url"  # Mantener nombres de clave conceptualmente
+# Constantes para el archivo de configuracion de Flow
+CONFIG_FILE_NAME = "ShowInFlow.dat"
+CONFIG_URL_KEY = "shotgrid_url"
 CONFIG_LOGIN_KEY = "shotgrid_login"
 CONFIG_PASSWORD_KEY = "shotgrid_password"
-
-# --- Inicio: Funciones de manejo de configuracion (modificadas para base64) ---
 
 
 def get_config_path():
@@ -99,27 +121,21 @@ def ensure_config_exists():
     config_dir = os.path.dirname(config_file_path)
 
     try:
-        # Crear el directorio si no existe
         if not os.path.exists(config_dir):
             os.makedirs(config_dir)
             debug_print(f"Directorio de configuracion creado: {config_dir}")
 
-        # Crear el archivo .dat si no existe, con lineas vacias codificadas
         if not os.path.exists(config_file_path):
-            # Escribir lineas vacias codificadas para mantener estructura
             empty_encoded = base64.b64encode("".encode("utf-8")).decode("utf-8")
             with open(config_file_path, "w", encoding="utf-8") as configfile:
-                configfile.write(f"{empty_encoded}\\n")  # URL
-                configfile.write(f"{empty_encoded}\\n")  # Login
-                configfile.write(f"{empty_encoded}\\n")  # Password
+                configfile.write(f"{empty_encoded}\n")
+                configfile.write(f"{empty_encoded}\n")
+                configfile.write(f"{empty_encoded}\n")
             debug_print(
-                f"Archivo de configuración creado: {config_file_path}. Por favor, complételo usando LGA_ToolPack_settings."
+                f"Archivo de configuracion creado: {config_file_path}. Por favor, completelo usando LGA_ToolPack_settings."
             )
-        # else: # Debugging opcional
-        #     debug_print(f"Archivo de configuración ya existe: {config_file_path}")
-
     except Exception as e:
-        debug_print(f"Error al asegurar la configuración: {e}")
+        debug_print(f"Error al asegurar la configuracion: {e}")
 
 
 def get_credentials_from_config():
@@ -130,7 +146,7 @@ def get_credentials_from_config():
     config_file_path = get_config_path()
     if not config_file_path or not os.path.exists(config_file_path):
         debug_print(
-            f"Archivo de configuración (.dat) no encontrado en la ruta esperada: {config_file_path}"
+            f"Archivo de configuracion (.dat) no encontrado en la ruta esperada: {config_file_path}"
         )
         return None, None, None
 
@@ -140,11 +156,10 @@ def get_credentials_from_config():
 
         if len(lines) < 3:
             debug_print(
-                f"Archivo de configuración {config_file_path} está incompleto o corrupto."
+                f"Archivo de configuracion {config_file_path} esta incompleto o corrupto."
             )
             return None, None, None
 
-        # Decodificar cada linea
         sg_url_encoded = lines[0].strip()
         sg_login_encoded = lines[1].strip()
         sg_password_encoded = lines[2].strip()
@@ -153,24 +168,20 @@ def get_credentials_from_config():
         sg_login = base64.b64decode(sg_login_encoded).decode("utf-8")
         sg_password = base64.b64decode(sg_password_encoded).decode("utf-8")
 
-        # Validar que los valores no esten vacios despues de decodificar
-        # (La contraseña podria ser valida aunque este vacia conceptualmente,
-        # pero usualmente requerimos los tres)
         if sg_url and sg_login and sg_password:
             return sg_url, sg_login, sg_password
-        else:
-            debug_print(
-                f"Una o más credenciales en {config_file_path} están vacías (después de decodificar)."
-            )
-            return None, None, None
-
-    except (binascii.Error, UnicodeDecodeError) as e:  # Usar binascii.Error
         debug_print(
-            f"Error al decodificar el archivo de configuración {config_file_path}: {e}"
+            f"Una o mas credenciales en {config_file_path} estan vacias (despues de decodificar)."
+        )
+        return None, None, None
+
+    except (binascii.Error, UnicodeDecodeError) as e:
+        debug_print(
+            f"Error al decodificar el archivo de configuracion {config_file_path}: {e}"
         )
         return None, None, None
     except Exception as e:
-        debug_print(f"Error inesperado al leer la configuración codificada: {e}")
+        debug_print(f"Error inesperado al leer la configuracion codificada: {e}")
         return None, None, None
 
 
@@ -179,17 +190,16 @@ def save_credentials_to_config(url, login, password):
     Guarda las credenciales codificadas en base64 en el archivo .dat.
     Devuelve True si exito, False si falla.
     """
+    ensure_config_exists()
     config_file_path = get_config_path()
     if not config_file_path:
-        debug_print("No se pudo obtener la ruta del archivo de configuración.")
+        debug_print("No se pudo obtener la ruta del archivo de configuracion.")
         return False
     try:
-        # Codificar los valores
         url_encoded = base64.b64encode(url.encode("utf-8")).decode("utf-8")
         login_encoded = base64.b64encode(login.encode("utf-8")).decode("utf-8")
         password_encoded = base64.b64encode(password.encode("utf-8")).decode("utf-8")
 
-        # Escribir las lineas codificadas usando writelines
         lines_to_write = [
             f"{url_encoded}\n",
             f"{login_encoded}\n",
@@ -202,41 +212,114 @@ def save_credentials_to_config(url, login, password):
         )
         return True
     except Exception as e:
-        debug_print(f"Error al guardar la configuración codificada: {e}")
+        debug_print(f"Error al guardar la configuracion codificada: {e}")
         return False
 
 
-# Exportar la nueva funcion de guardado
 __all__ = [
     "get_config_path",
     "ensure_config_exists",
     "get_credentials_from_config",
-    "save_credentials_to_config",  # Exportar nueva funcion
-    # Ya no se exportan las constantes de seccion/clave de configparser
+    "save_credentials_to_config",
+    "parse_script_target",
+    "find_local_task",
+    "resolve_task_url_for_script",
 ]
 
 
-# --- Fin: Funciones de manejo de configuracion ---
-
-# Asegurarse de que el archivo de configuracion existe al iniciar
-ensure_config_exists()
-
-# Verificacion del sistema operativo y configuracion de la ruta del navegador
+# Configuracion de navegador
 if platform.system() == "Windows":
-    # print("Windows")
     browser_path = "C:/Program Files/Google/Chrome/Application/chrome.exe %s"
-elif platform.system() == "Darwin":  # macOS
-    # print("mac")
+elif platform.system() == "Darwin":
     browser_path = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 else:
-    browser_path = ""  # Ruta del navegador para otros sistemas, si aplica
-    # debug_print ("No se detecto el OS") # Corregido: Eliminado/Comentado
+    browser_path = ""
 
-use_default_browser = False  # Si esta en True, usa el navegador por defecto, si esta en False, usa browser_path
+use_default_browser = False
+
+
+def parse_script_target(file_path):
+    """Extrae `(project_name, shot_code, task_name)` desde la ruta o nombre del script."""
+    if not file_path or file_path == "Root":
+        return None, None, "comp"
+
+    file_name = str(file_path).replace("\\", "/").rsplit("/", 1)[-1]
+    _ensure_toolpack_py_path()
+    try:
+        from LGA_NKS_Flow_NamingUtils import (
+            clean_base_name,
+            extract_project_name,
+            extract_shot_code,
+            extract_task_name,
+        )
+
+        base_name = clean_base_name(file_name)
+        project_name = extract_project_name(base_name)
+        shot_code = extract_shot_code(base_name)
+        raw_task = (extract_task_name(base_name) or "").strip().lower()
+        task_name = raw_task if raw_task in ("comp", "roto", "cleanup") else "comp"
+        return project_name, shot_code, task_name
+    except Exception:
+        pass
+
+    base_name = re.sub(r"_%04d\.nk$", "", file_name)
+    base_name = re.sub(r"\.nk$", "", base_name)
+    parts = base_name.split("_")
+    project_name = parts[0] if parts else ""
+    is_simplified_format = (
+        len(parts) >= 5
+        and parts[4].startswith("v")
+        and len(parts[4]) > 1
+        and parts[4][1:].isdigit()
+    )
+    shot_code = "_".join(parts[:3]) if is_simplified_format else "_".join(parts[:5])
+    lowered = f"_{base_name.lower()}_"
+    task_name = "comp"
+    for candidate in ("roto", "cleanup", "comp"):
+        if f"_{candidate}_" in lowered:
+            task_name = candidate
+            break
+    return project_name, shot_code, task_name
+
+
+def find_local_task(db_path, project_name, shot_code, task_name="comp"):
+    """
+    `("Task", id)` de la task en la base local, `("Shot", id)` si el shot no
+    tiene tasks, o None si el shot no esta. Sin la task pedida va la de comp,
+    y si tampoco hay, la primera.
+    """
+    with sqlite3.connect(db_path, timeout=2.0) as conn:
+        conn.row_factory = sqlite3.Row
+        shot = conn.execute(
+            """
+            SELECT s.id, s.shot_sg_id
+            FROM shots s
+            JOIN projects p ON s.project_id = p.id
+            WHERE LOWER(p.project_name) = LOWER(?) AND LOWER(s.shot_name) = LOWER(?)
+            LIMIT 1
+            """,
+            (str(project_name or "").strip(), str(shot_code or "").strip()),
+        ).fetchone()
+        if not shot:
+            return None
+        tasks = {}
+        for row in conn.execute(
+            "SELECT task_id, task_type FROM tasks WHERE shot_id = ? ORDER BY id",
+            (shot["id"],),
+        ):
+            if row["task_id"]:
+                kind = str(row["task_type"] or "").strip().lower()
+                tasks.setdefault(kind, int(row["task_id"]))
+    wanted = (task_name or "comp").strip().lower()
+    task_id = tasks.get(wanted) or tasks.get("comp") or next(iter(tasks.values()), None)
+    if task_id:
+        return "Task", task_id
+    return ("Shot", int(shot["shot_sg_id"])) if shot["shot_sg_id"] else None
 
 
 class ShotGridManager:
     def __init__(self, url, login, password):
+        shotgun_api3 = _import_shotgun_api3()
         self.sg = shotgun_api3.Shotgun(url, login=login, password=password)
 
     def find_shot_and_tasks(self, project_name, shot_code):
@@ -258,8 +341,7 @@ class ShotGridManager:
                 debug_print(f"Shot encontrado: {shot_id}")
                 tasks = self.find_tasks_for_shot(shot_id)
                 return shots[0], tasks
-            else:
-                debug_print("No se encontro el shot.")
+            debug_print("No se encontro el shot.")
         else:
             debug_print("No se encontro el proyecto en ShotGrid.")
         return None, None
@@ -273,136 +355,149 @@ class ShotGridManager:
         return tasks
 
     def get_task_url(self, task_id):
-        return f"{self.sg.base_url}/detail/Task/{task_id}"
+        return f"{self.sg.base_url.rstrip('/')}/detail/Task/{task_id}"
 
 
-class NukeOperations:
-    def __init__(self, shotgrid_manager):
-        self.sg_manager = shotgrid_manager
+def open_url(url):
+    if not url:
+        return False
+    if use_default_browser:
+        return webbrowser.open(url)
+    return open_url_in_browser(url)
 
-    def parse_nuke_script_name(self, file_name):
-        # Eliminar extension .nk y secuencias de frames _%04d.nk
-        base_name = re.sub(r"_%04d\.nk$", "", file_name)  # Secuencias de frames
-        base_name = re.sub(r"\.nk$", "", base_name)  # Extension simple .nk
-        version_match = re.search(r"_v(\d+)", base_name)
-        version_number = version_match.group(1) if version_match else "Unknown"
-        return base_name, version_number
 
-    def process_current_script(self):
-        file_path = nuke.root().name()
-        debug_print(f"Nuke script file path: {file_path}")
-        if file_path:
-            nuke_script_name = os.path.basename(file_path)
-            debug_print(f"Nuke script name: {nuke_script_name}")
-            base_name, nuke_version_number = self.parse_nuke_script_name(
-                nuke_script_name
-            )
-            debug_print(
-                f"Parsed base name: {base_name}, version number: {nuke_version_number}"
-            )
-            project_name = base_name.split("_")[0]
-            parts = base_name.split("_")
-
-            # Deteccion inteligente de formato de shotname
-            # Si el campo 5 (indice 4) empieza con 'v' seguido de numeros, es una version
-            # Esto significa que es formato simplificado (3 campos: proyecto_seq_shot)
-            # Si no, es formato con descripcion (5 campos: proyecto_seq_shot_desc1_desc2)
-            is_simplified_format = False
-            if len(parts) >= 5:
-                field_5 = parts[4]  # Campo 5 (indice 4)
-                # Verificar si empieza con 'v' y los siguientes caracteres son numeros
-                if (
-                    field_5.startswith("v")
-                    and len(field_5) > 1
-                    and field_5[1:].isdigit()
-                ):
-                    is_simplified_format = True
-                    debug_print(
-                        f"Formato simplificado detectado: campo 5 '{field_5}' es version"
-                    )
-                else:
-                    debug_print(
-                        f"Formato con descripcion detectado: campo 5 '{field_5}' no es version"
-                    )
-
-            # Generar shot_code segun el formato detectado
-            if is_simplified_format:
-                shot_code = "_".join(parts[:3])  # proyecto_seq_shot
-                debug_print(f"Shot code (formato simplificado): {shot_code}")
-            else:
-                shot_code = "_".join(parts[:5])  # proyecto_seq_shot_desc1_desc2
-                debug_print(f"Shot code (formato con descripcion): {shot_code}")
-
-            debug_print(f"Project name: {project_name}, shot code: {shot_code}")
-
-            shot, tasks = self.sg_manager.find_shot_and_tasks(project_name, shot_code)
-            if shot:
-                for task in tasks:
-                    if task["content"] == "Comp":
-                        task_url = self.sg_manager.get_task_url(task["id"])
-                        debug_print(
-                            f"  - Task: {task['content']} (Status: {task['sg_status_list']}) URL: {task_url}"
-                        )
-                        if use_default_browser:
-                            webbrowser.open(task_url)
-                        else:
-                            self.open_url_in_browser(task_url)
-            else:
-                debug_print("No se encontro el shot correspondiente en ShotGrid.")
-        else:
-            debug_print("No se encontro un script activo en Nuke.")
-
-    def open_url_in_browser(self, url):
-        if platform.system() == "Darwin":  # macOS
-            try:
+def open_url_in_browser(url):
+    if platform.system() == "Darwin":
+        try:
+            if os.path.exists(browser_path):
                 subprocess.run([browser_path, url])
                 debug_print(f"Opening {url} in specified browser on macOS...")
-            except Exception as e:
-                debug_print(f"Failed to open URL in specified browser on macOS: {e}")
-        elif platform.system() == "Windows":
-            debug_print("Windows")
-            try:
+                return True
+        except Exception as e:
+            debug_print(f"Failed to open URL in specified browser on macOS: {e}")
+    elif platform.system() == "Windows":
+        debug_print("Windows")
+        try:
+            chrome_exe = browser_path.replace(" %s", "").strip()
+            if os.path.exists(chrome_exe):
                 webbrowser.get(browser_path).open(url)
                 debug_print(f"Opening {url} in specified browser on Windows...")
-            except Exception as e:
-                debug_print(f"Failed to open URL in specified browser on Windows: {e}")
+                return True
+        except Exception as e:
+            debug_print(f"Failed to open URL in specified browser on Windows: {e}")
+    return webbrowser.open(url)
+
+
+def _flow_studio_task_url(project_name, shot_code, task_name, manager_factory, credentials):
+    """La task en el Flow del estudio, con las credenciales de los ajustes del pack."""
+    from LGA_ShotSync_Bridge import BridgeError
+
+    if not all(credentials):
+        raise BridgeError(
+            "Flow login is missing. Fill in the Show in Flow section of the\n"
+            "ToolPack settings and try again."
+        )
+    manager = manager_factory(*credentials)
+    shot, tasks = manager.find_shot_and_tasks(project_name, shot_code)
+    if not shot:
+        raise BridgeError("Shot %s was not found in Flow." % shot_code)
+    by_name = {}
+    for task in tasks or []:
+        by_name.setdefault(str(task.get("content") or "").strip().lower(), task)
+    chosen = by_name.get(task_name.lower()) or by_name.get("comp")
+    if not chosen:
+        raise BridgeError("Shot %s has no %s task in Flow." % (shot_code, task_name))
+    return manager.get_task_url(chosen["id"])
+
+
+def resolve_task_url_for_script(
+    file_path,
+    flow_manager_factory=None,
+    credentials_provider=None,
+    run=None,
+    system=None,
+    env=None,
+    home=None,
+    resolve=None,
+):
+    """
+    La URL a abrir para un script de Nuke. Levanta BridgeError, con el motivo
+    para mostrarle a la persona, si no hay una.
+    """
+    bridge = _get_bridge()
+    project_name, shot_code, task_name = parse_script_target(file_path)
+    if not project_name or not shot_code:
+        raise bridge.BridgeError("Open a shot script first.")
+
+    host = {"system": system, "env": env, "home": home}
+    try:
+        source = bridge.resolve_source(project_name, file_path, resolve=resolve, **host)
+    except (bridge.NoLocalData, bridge.ProjectNotFound) as error:
+        # Con solo PipeSync Studio, o sin ninguna app, queda el Flow del
+        # estudio: no necesita una base local y es como anduvo siempre. Con
+        # ShotSync o una edicion Client, abrir ese Flow seria otro lado.
+        if any(
+            bridge.uses_cli(s) or s.spec.edition == bridge.CLIENT for s in error.sources
+        ):
+            raise
+        source = None
+
+    if source is None or (
+        source.spec.kind == "pipesync" and source.spec.edition == bridge.STUDIO
+    ):
+        return _flow_studio_task_url(
+            project_name,
+            shot_code,
+            task_name,
+            flow_manager_factory or ShotGridManager,
+            (credentials_provider or get_credentials_from_config)(),
+        )
+
+    found = find_local_task(source.db_path, project_name, shot_code, task_name)
+    name = bridge.label(source)
+    if not found:
+        raise bridge.BridgeError(
+            "Shot %s was not found in %s. Sync %s and try again."
+            % (shot_code, name, name)
+        )
+    if bridge.uses_cli(source):
+        return bridge.web_url(source, found[0], found[1], run=run)
+    # PipeSync Client: su Flow no es el del estudio.
+    flow_url = str(bridge.flow_section(source, **host).get("Url") or "").strip()
+    if not flow_url:
+        raise bridge.BridgeError(
+            "The Flow address of %s could not be read. Check it in its Settings." % name
+        )
+    return "%s/detail/%s/%d" % ((flow_url.rstrip("/"),) + found)
 
 
 def threaded_function():
-    # Leer credenciales desde el archivo .dat usando la funcion adaptada
-    url, login, password = get_credentials_from_config()
-    if not url or not login or not password:
-        config_path = get_config_path() or "LGA/ToolPack/ShowInFlow.dat"
-        nuke.message(
-            f"No se pudieron leer las credenciales desde: {config_path}\nRevise la consola para detalles y asegúrese de que el archivo esté completo usando LGA_ToolPack_settings."
-        )
-        return
+    """Resuelve y abre la pagina. Devuelve el error para mostrar, o None."""
+    if nuke is None:
+        return "Nuke no esta disponible."
+    ensure_config_exists()
+    file_path = nuke.root().name()
+    if not file_path or file_path == "Root":
+        debug_print("No se encontro un script activo en Nuke.")
+        return None
 
-    # Si las credenciales son validas, proceder con la logica original
     try:
-        debug_print(f"Conectando a ShotGrid URL: {url} con login: {login}")
-        sg_manager = ShotGridManager(url, login, password)
-        nuke_ops = NukeOperations(sg_manager)
-        nuke_ops.process_current_script()  # Ejecutar la lógica principal
-        return None  # Indicar éxito
-
-    except shotgun_api3.AuthenticationFault:
-        # Error especifico de autenticacion
-        error_message = f"Error de autenticación con ShotGrid.\nVerifique las credenciales en:\n{get_config_path()}"
-        debug_print("Error de autenticación con ShotGrid.")
-        return error_message  # Devolver el mensaje de error
-
+        url = resolve_task_url_for_script(file_path)
+    except _get_bridge().BridgeError as error:
+        return str(error)
     except Exception as e:
-        # Otros errores durante la conexion o procesamiento
-        error_message = (
-            f"Ocurrió un error al conectar o procesar la información de ShotGrid: {e}"
-        )
         debug_print(f"Error detallado: {e}")
-        return error_message  # Devolver el mensaje de error
+        if type(e).__name__ == "AuthenticationFault":
+            return (
+                "Flow rejected the login. Check it in the Show in Flow section\n"
+                "of the ToolPack settings."
+            )
+        return f"Show in Flow failed: {e}"
+    open_url(url)
+    return None
 
 
 def main():
-    # Crear un objeto para almacenar el resultado del hilo
     result_container = {}
 
     def run_in_thread():
@@ -410,23 +505,17 @@ def main():
 
     thread = threading.Thread(target=run_in_thread)
     thread.start()
-    thread.join()  # Esperar a que el hilo termine (bloquea UI)
+    thread.join()
 
-    # Verificar si hubo un error devuelto por el hilo
-    error_message = result_container["error"]
+    error_message = result_container.get("error")
     if error_message:
-        # Mostrar el error en el hilo principal, con el cartel del pack
         try:
             from LGA_UI_MessageBox_ToolPack import show_error
 
             show_error(None, "Show in Flow", error_message)
         except Exception:
-            nuke.message(error_message)
-
-    # El join del comentario original ya no es necesario aquí
-    # # Este join lo tuve que agregar en MAC. Volver a probar en mac y si es necesario agregarlo,
-    # # entonces le ponemos un IF porque me cuelga la interface en windows mientras se ejecuta:
-    # #thread.join() #
+            if nuke is not None:
+                nuke.message(error_message)
 
 
 if __name__ == "__main__":

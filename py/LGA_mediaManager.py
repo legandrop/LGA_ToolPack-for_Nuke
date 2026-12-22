@@ -1,7 +1,7 @@
 """
 _______________________________________________________________________
 
-  LGA_mediaManager v2.60 | Lega
+  LGA_mediaManager v2.61 | Lega
 
   Ventana del Media Manager: escaneo del shot, estado de cada media,
   relink, copia de archivos, borrado y descarga desde Wasabi.
@@ -15,7 +15,11 @@ _______________________________________________________________________
     LGA_MediaManager_paths.py        resolucion de rutas e inclusiones
     LGA_MediaManager_logging.py      logger a logs/LGA_mediaManager.log
     LGA_MediaManager_download.py     deteccion de FileManager S3 /
-                                     PipeSync y el comando de descarga
+                                     ShotSync / PipeSync y comando de
+                                     descarga
+    LGA_ShotSync_Bridge.py           de que lado (Studio o Client) sale
+                                     un proyecto; lo comparte con Show
+                                     Flow Notes y lleva su version
     LGA_MediaManager_collect.py      el plan de un Collect: que archivo
                                      va a que carpeta y con que ruta
 
@@ -28,6 +32,9 @@ _______________________________________________________________________
       README_ES.md. Ese SI es un numero a mano y hay que cambiarlo en
       los dos en la misma pasada.
 
+  v2.61: Download tambien descarga con ShotSync, por delante de PipeSync, y
+         un proyecto del lado client se pide a la app de ese lado. El
+         detalle esta en LGA_MediaManager_download y LGA_ShotSync_Bridge.
   v2.59: Un script fuera de la estructura esperada -ninguna scan
          location existe junto al .nk- ya no dispara un escaneo de
          carpetas: se muestran solo los archivos de los nodos. Antes

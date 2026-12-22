@@ -1,13 +1,24 @@
-﻿"""
+"""
 ____________________________________________________________________
 
-  LGA_showFlowNotes v1.08 | Lega
+  LGA_showFlowNotes v1.10 | Lega
 
-  Muestra informacion del shot y notas/versiones desde la DB local de PipeSync.
+  Muestra informacion del shot y notas/versiones desde la DB local de
+  ShotSync o PipeSync, la que corresponda al proyecto y a la edicion.
   El shot se determina priorizando un nodo Read seleccionado en Nuke.
   Si no hay Read seleccionado, usa el nombre del script abierto.
   Si el nombre incluye _roto_ o _cleanup_, usa esa task. Si no, usa comp.
 
+  Modulos de esta tool:
+    LGA_showFlowNotes.py             <- este, el principal
+    LGA_showFlowNotes_AddComment.py
+    LGA_ShotSync_Bridge.py           de que app sale el shot (compartido
+                                     con Show in Flow y Media Manager)
+
+  v1.10: Funciona con ShotSync: LGA_ShotSync_Bridge decide de que app y de
+         que edicion (Studio o Client) sale el proyecto, sin rutas fijas, y
+         el titulo de la ventana dice cual es. Muestra las respuestas de
+         cada nota y no repite adjuntos.
   v1.09: Se elimina el desvio al Shot Info del Playlist Panel de HieroTools,
          copiado de LGA_NKS_Flow_Shot_info: nadie lo llamaba, importaba un
          modulo de otro repo y ese panel ya no existe.
@@ -40,38 +51,66 @@ import platform
 import logging
 import queue
 import time
+import uuid
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
-import nuke
-from LGA_QtAdapter_ToolPack import QtWidgets, QtGui, QtCore, QApplication
-from LGA_UI_Style_ToolPack import Style as UIStyleSheets, Color as UIColor
-from LGA_UI_MessageBox_ToolPack import show_warning, show_error
+try:
+    import nuke
+except ImportError:
+    nuke = None
 
-# Usar directamente las clases del adapter (ya manejan compatibilidad PySide2/6)
-QCoreApplication = QApplication  # Para compatibilidad
-Qt = QtCore.Qt
-QShortcut = getattr(QtGui, "QShortcut", getattr(QtWidgets, "QShortcut", None))
-QSize = QtCore.QSize
-Signal = QtCore.Signal
-QFontMetrics = QtGui.QFontMetrics
-QKeySequence = QtGui.QKeySequence
-QPixmap = QtGui.QPixmap
-QCursor = QtGui.QCursor
-QWidget = QtWidgets.QWidget
-QVBoxLayout = QtWidgets.QVBoxLayout
-QHBoxLayout = QtWidgets.QHBoxLayout
-QTextEdit = QtWidgets.QTextEdit
-QScrollArea = QtWidgets.QScrollArea
-QLabel = QtWidgets.QLabel
-QFrame = QtWidgets.QFrame
-QPushButton = QtWidgets.QPushButton
-QSizePolicy = QtWidgets.QSizePolicy
-QDialog = QtWidgets.QDialog
-QFileDialog = QtWidgets.QFileDialog
-QMessageBox = QtWidgets.QMessageBox
-QIcon = QtGui.QIcon
-QColor = QtGui.QColor
+try:
+    from LGA_QtAdapter_ToolPack import QtWidgets, QtGui, QtCore, QApplication
+    from LGA_UI_Style_ToolPack import Style as UIStyleSheets, Color as UIColor
+    from LGA_UI_MessageBox_ToolPack import show_warning, show_error
+    HAS_QT = True
+except ImportError:
+    QtWidgets = QtGui = QtCore = QApplication = None
+    UIStyleSheets = UIColor = show_warning = show_error = None
+    HAS_QT = False
+
+if HAS_QT:
+    # Usar directamente las clases del adapter (ya manejan compatibilidad PySide2/6)
+    QCoreApplication = QApplication  # Para compatibilidad
+    Qt = QtCore.Qt
+    QShortcut = getattr(QtGui, "QShortcut", getattr(QtWidgets, "QShortcut", None))
+    QSize = QtCore.QSize
+    Signal = QtCore.Signal
+    QFontMetrics = QtGui.QFontMetrics
+    QKeySequence = QtGui.QKeySequence
+    QPixmap = QtGui.QPixmap
+    QCursor = QtGui.QCursor
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QTextEdit = QtWidgets.QTextEdit
+    QScrollArea = QtWidgets.QScrollArea
+    QLabel = QtWidgets.QLabel
+    QFrame = QtWidgets.QFrame
+    QPushButton = QtWidgets.QPushButton
+    QSizePolicy = QtWidgets.QSizePolicy
+    QDialog = QtWidgets.QDialog
+    QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QIcon = QtGui.QIcon
+    QColor = QtGui.QColor
+else:
+    QCoreApplication = None
+    Qt = QShortcut = QSize = QFontMetrics = QKeySequence = None
+    QPixmap = QCursor = QWidget = QVBoxLayout = QHBoxLayout = QTextEdit = None
+    QScrollArea = QLabel = QFrame = QPushButton = QSizePolicy = None
+    QDialog = QFileDialog = QMessageBox = QIcon = QColor = None
+
+    def Signal(*_args, **_kwargs):  # pragma: no cover - solo sin Qt
+        return None
+
+
+_QLabelBase = QLabel if HAS_QT else object
+_QWidgetBase = QWidget if HAS_QT else object
+_QPushButtonBase = QPushButton if HAS_QT else object
+_QThreadBase = QtCore.QThread if HAS_QT else object
+_QDialogBase = QDialog if HAS_QT else object
 
 DEBUG = True
 DEBUG_CONSOLE = False
@@ -174,13 +213,6 @@ debug_print("LGA_showFlowNotes module import started.")
 debug_print("LGA_showFlowNotes file:", __file__)
 debug_print("sys.path head:", sys.path[:8])
 
-try:
-    import LGA_showFlowNotes_AddComment as AddCommentHelper
-    debug_print("LGA_showFlowNotes_AddComment import OK.")
-except Exception as exc:
-    AddCommentHelper = None
-    debug_print("Error importando LGA_showFlowNotes_AddComment:", str(exc), level="error")
-
 debug_print("Preparing local ToolPack dependency path.")
 toolpack_py_dir = Path(__file__).resolve().parent
 debug_print("toolpack_py_dir:", toolpack_py_dir)
@@ -189,6 +221,15 @@ if str(toolpack_py_dir) not in sys.path:
     debug_print("Inserted toolpack_py_dir into sys.path.")
 else:
     debug_print("toolpack_py_dir already present in sys.path.")
+
+import LGA_ShotSync_Bridge as ShotSyncBridge
+
+try:
+    import LGA_showFlowNotes_AddComment as AddCommentHelper
+    debug_print("LGA_showFlowNotes_AddComment import OK.")
+except Exception as exc:
+    AddCommentHelper = None
+    debug_print("Error importando LGA_showFlowNotes_AddComment:", str(exc), level="error")
 
 debug_print("Importing LGA_NKS_Flow_NamingUtils.")
 try:
@@ -236,35 +277,36 @@ VERSION_DUPLICATE_NOTE_WINDOW_SECONDS = 600
 # (WINDOW abajo, SURFACE para las cajas) y el header de version en el violeta
 # de la marca (ACCENT). La pastilla ambar de attachment es informacion, no
 # estilo: queda a mano.
-COLORS = {
-    "bg_principal": UIColor.WINDOW,  # sin uso en el QSS; se conserva la clave
-    "bg_popover": UIColor.WINDOW,
-    "bg_version_container": UIColor.SURFACE,
-    "bg_version_header": UIColor.ACCENT,
-    "border_principal": UIColor.BORDER,
-    "border_strong": UIColor.BORDER_STRONG,
-    "border_hover": UIColor.BORDER_HOVER,
-    "hover_bg": UIColor.SURFACE_HOVER,
-    # Scrollbars: mismo mapa que Style.SCROLLBAR (track al fondo de la
-    # ventana, manija en BORDER_STRONG).
-    "scroll_track": UIColor.WINDOW,
-    "scroll_handle": UIColor.BORDER_STRONG,
-    "scroll_handle_hover": UIColor.BORDER_HOVER,
-    "txt_principal": UIColor.TEXT,
-    # Los tres siguientes viven SOLO en el header de version, que ahora es
-    # ACCENT: el numero fuerte va en el blanco sobre acento.
-    "txt_principal_strong": UIColor.TEXT_ON_COLOR,
-    "txt_secundario": UIColor.TEXT,
-    "txt_subtle": UIColor.TEXT_STRONG,
-    "txt_desc_title": UIColor.TEXT_STRONG,
-    "txt_desc_meta": UIColor.TEXT,
-    "txt_body": UIColor.TEXT,
-    # --- data semantica: NO migrar -----------------------------------------
-    "attachment_label_bg": "#2D2A26",
-    "attachment_label_fg": "#8B7355",
-}
+if HAS_QT:
+    COLORS = {
+        "bg_principal": UIColor.WINDOW,  # sin uso en el QSS; se conserva la clave
+        "bg_popover": UIColor.WINDOW,
+        "bg_version_container": UIColor.SURFACE,
+        "bg_version_header": UIColor.ACCENT,
+        "border_principal": UIColor.BORDER,
+        "border_strong": UIColor.BORDER_STRONG,
+        "border_hover": UIColor.BORDER_HOVER,
+        "hover_bg": UIColor.SURFACE_HOVER,
+        # Scrollbars: mismo mapa que Style.SCROLLBAR (track al fondo de la
+        # ventana, manija en BORDER_STRONG).
+        "scroll_track": UIColor.WINDOW,
+        "scroll_handle": UIColor.BORDER_STRONG,
+        "scroll_handle_hover": UIColor.BORDER_HOVER,
+        "txt_principal": UIColor.TEXT,
+        # Los tres siguientes viven SOLO en el header de version, que ahora es
+        # ACCENT: el numero fuerte va en el blanco sobre acento.
+        "txt_principal_strong": UIColor.TEXT_ON_COLOR,
+        "txt_secundario": UIColor.TEXT,
+        "txt_subtle": UIColor.TEXT_STRONG,
+        "txt_desc_title": UIColor.TEXT_STRONG,
+        "txt_desc_meta": UIColor.TEXT,
+        "txt_body": UIColor.TEXT,
+        # --- data semantica: NO migrar -----------------------------------------
+        "attachment_label_bg": "#2D2A26",
+        "attachment_label_fg": "#8B7355",
+    }
 
-SHOT_INFO_QSS = """
+    SHOT_INFO_QSS = """
 QWidget#flowNotesContentWidget {
     background-color: %(bg_popover)s;
 }
@@ -364,10 +406,13 @@ QPushButton#flowVersionCommentThumbnail {
     border: 2px solid %(border_strong)s; border-radius: 8px;
     background-color: transparent; padding: 2px;
 }
-QPushButton#flowVersionCommentThumbnail:hover {
-    border-color: %(border_hover)s; background-color: %(hover_bg)s;
-}
-""" % COLORS
+    QPushButton#flowVersionCommentThumbnail:hover {
+        border-color: %(border_hover)s; background-color: %(hover_bg)s;
+    }
+    """ % COLORS
+else:
+    COLORS = {}
+    SHOT_INFO_QSS = ""
 
 
 # --------------------------------------------------------------------------- #
@@ -500,6 +545,8 @@ def _get_user_text_color(user_name):
     base_hex = _USER_COLORS.get(normalized) or _FALLBACK_USER_COLORS.get(normalized)
     if not base_hex:
         return _USER_COLOR_UNKNOWN
+    if not HAS_QT or QColor is None:
+        return base_hex
     color = QColor(base_hex)
     if not color.isValid():
         return _USER_COLOR_UNKNOWN
@@ -617,7 +664,7 @@ def extract_frame_from_filename(filename):
         return "---"
 
 
-class ThumbnailWidget(QLabel):
+class ThumbnailWidget(_QLabelBase):
     """Widget personalizado para mostrar un thumbnail clickeable"""
 
     def __init__(self, image_path, thumbnail_size=80):
@@ -693,7 +740,7 @@ class ThumbnailWidget(QLabel):
         super().mousePressEvent(event)
 
 
-class ThumbnailContainerWidget(QWidget):
+class ThumbnailContainerWidget(_QWidgetBase):
     """Widget contenedor que incluye thumbnail y frame number"""
 
     def __init__(self, image_path, thumbnail_size=80):
@@ -722,7 +769,7 @@ class ThumbnailContainerWidget(QWidget):
         layout.addWidget(self.frame_label, alignment=Qt.AlignCenter)
 
 
-class ThumbnailButton(QPushButton):
+class ThumbnailButton(_QPushButtonBase):
     """QPushButton que muestra un thumbnail de imagen y lo abre al hacer clic."""
 
     def __init__(self, image_path, parent=None):
@@ -762,12 +809,109 @@ window = None
 
 
 class ShotGridManager:
-    """Clase para manejar operaciones con datos de la base de datos SQLite en lugar de JSON."""
+    """Clase para manejar operaciones con datos de la base de datos SQLite de ShotSync o PipeSync."""
 
-    def __init__(self, db_path):
-        self.db_path = db_path
+    def __init__(self, source):
+        self.source = source
+        self.db_path = source.db_path
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
+
+    def _table_exists(self, table_name):
+        cur = self.conn.cursor()
+        row = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1",
+            (table_name,),
+        ).fetchone()
+        return row is not None
+
+    def _table_columns(self, table_name):
+        cur = self.conn.cursor()
+        return {r[1] for r in cur.execute(f"PRAGMA table_info({table_name})").fetchall()}
+
+    @staticmethod
+    def _parse_attachment_info_entries(attachment_info_raw):
+        if not attachment_info_raw:
+            return []
+        try:
+            data = json.loads(attachment_info_raw)
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [entry for entry in data if isinstance(entry, dict)]
+
+    @staticmethod
+    def _safe_attachment_filename(name):
+        cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").strip()).strip("._")
+        return cleaned or "file.bin"
+
+    def _resolve_note_attachments(self, local_attachment_paths, attachment_info_raw):
+        """Resuelve adjuntos locales existentes sin duplicados y alinea sus frames."""
+        entries = self._parse_attachment_info_entries(attachment_info_raw)
+        cache_dir = os.path.dirname(os.path.abspath(self.db_path)) if self.db_path else ""
+
+        resolved_paths = []
+        seen = set()
+
+        def _add_if_exists(raw_path):
+            p = str(raw_path or "").strip()
+            if not p:
+                return
+            norm = os.path.normpath(p)
+            key = norm.lower() if os.name == "nt" else norm
+            if key in seen:
+                return
+            if os.path.isfile(norm):
+                seen.add(key)
+                resolved_paths.append(norm)
+
+        if local_attachment_paths:
+            for raw_path in str(local_attachment_paths).split(";"):
+                _add_if_exists(raw_path)
+
+        if cache_dir and entries:
+            notes_dir = os.path.join(cache_dir, "notes")
+            for entry in entries:
+                aid = entry.get("id")
+                fname = str(entry.get("name") or "").strip()
+                if aid and fname:
+                    candidate = os.path.join(
+                        notes_dir, f"att_{int(aid)}_{self._safe_attachment_filename(fname)}"
+                    )
+                    _add_if_exists(candidate)
+                    if fname != self._safe_attachment_filename(fname):
+                        _add_if_exists(os.path.join(notes_dir, f"att_{int(aid)}_{fname}"))
+
+        entries_by_name = {}
+        for entry in entries:
+            name = str(entry.get("name") or "").strip().lower()
+            if name and name not in entries_by_name:
+                entries_by_name[name] = entry
+
+        attachment_frames = []
+        for idx, path in enumerate(resolved_paths):
+            base = os.path.basename(path).lower()
+            matched_entry = entries_by_name.get(base)
+            if matched_entry is None:
+                for entry_name, entry in entries_by_name.items():
+                    if base.endswith("_" + entry_name):
+                        matched_entry = entry
+                        break
+            if matched_entry is None and idx < len(entries):
+                matched_entry = entries[idx]
+
+            frame_val = matched_entry.get("frame") if matched_entry else None
+            if frame_val is not None and str(frame_val).strip() != "":
+                attachment_frames.append(f"Frame {frame_val}")
+            else:
+                extracted = extract_frame_from_filename(path)
+                if extracted and extracted != "---":
+                    attachment_frames.append(f"Frame {extracted}")
+                else:
+                    attachment_frames.append("Sin Frame Number")
+
+        return resolved_paths, attachment_frames
 
     def find_project(self, project_name):
         cur = self.conn.cursor()
@@ -778,40 +922,59 @@ class ShotGridManager:
         cur = self.conn.cursor()
         cur.execute(
             """
-            SELECT s.*, p.project_sg_id FROM shots s
+            SELECT s.*, p.project_sg_id, p.project_name FROM shots s
             JOIN projects p ON s.project_id = p.id
-            WHERE p.project_name = ? AND s.shot_name = ?
+            WHERE LOWER(p.project_name) = LOWER(?) AND LOWER(s.shot_name) = LOWER(?)
             """,
             (project_name, shot_code),
         )
         shot = cur.fetchone()
         if not shot:
             return None
+        shot_keys = shot.keys()
         # Estructura igual al JSON original
         shot_dict = {
+            "project_name": shot["project_name"] if "project_name" in shot_keys else project_name,
             "shot_name": shot["shot_name"],
+            "shot_sg_id": shot["shot_sg_id"] if "shot_sg_id" in shot_keys else None,
             "sequence": shot["sequence"],
-            "project_sg_id": shot["project_sg_id"] if "project_sg_id" in shot.keys() else None,
+            "project_sg_id": shot["project_sg_id"] if "project_sg_id" in shot_keys else None,
             "tasks": [],
         }
         # Obtener las tasks asociadas a este shot
         cur.execute("SELECT * FROM tasks WHERE shot_id = ?", (shot["id"],))
         tasks = cur.fetchall()
+        assign_cols = self._table_columns("task_assignments") if self._table_exists("task_assignments") else set()
+        has_replies_table = self._table_exists("version_note_replies")
+
         for task in tasks:
+            task_keys = task.keys()
             task_dict = {
                 "task_db_id": task["id"],
+                "task_sg_id": task["task_id"] if "task_id" in task_keys else None,
                 "task_type": task["task_type"],
                 "task_description": task["task_description"],
                 "task_status": task["task_status"],
                 "task_assigned_to": None,
                 "versions": [],
             }
-            # Obtener asignado
-            cur.execute(
-                "SELECT assigned_to FROM task_assignments WHERE task_id = ?",
-                (task["id"],),
-            )
-            assign = cur.fetchone()
+            # Obtener asignado (priorizando is_viewer = 0 cuando existe)
+            assign = None
+            if assign_cols:
+                if "is_viewer" in assign_cols:
+                    cur.execute(
+                        "SELECT assigned_to FROM task_assignments WHERE task_id = ? "
+                        "AND TRIM(COALESCE(assigned_to, '')) <> '' "
+                        "ORDER BY is_viewer ASC, id ASC LIMIT 1",
+                        (task["id"],),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT assigned_to FROM task_assignments WHERE task_id = ? "
+                        "AND TRIM(COALESCE(assigned_to, '')) <> '' LIMIT 1",
+                        (task["id"],),
+                    )
+                assign = cur.fetchone()
             if assign:
                 task_dict["task_assigned_to"] = assign["assigned_to"]
             else:
@@ -847,8 +1010,8 @@ class ShotGridManager:
             for v in versions:
                 # Obtener comentarios/notas de la version con información de attachments
                 cur.execute(
-                    "SELECT content, created_by, created_on, local_attachment_paths, "
-                    "attachment_info, from_playlist, playlist_name "
+                    "SELECT id, note_sg_id, content, created_by, created_on, "
+                    "local_attachment_paths, attachment_info, from_playlist, playlist_name "
                     "FROM version_notes WHERE version_id = ? ORDER BY created_on ASC",
                     (v["id"],),
                 )
@@ -856,7 +1019,7 @@ class ShotGridManager:
                 comments = []
                 seen_contents = set()
                 for n in notes:
-                    # Saltar la nota auto-generada por PipeSync al subir la version
+                    # Saltar la nota auto-generada por PipeSync/ShotSync al subir la version
                     # (mismo autor + mismo contenido que la descripcion + fecha cercana).
                     if _is_version_upload_duplicate_note(
                         n,
@@ -878,26 +1041,50 @@ class ShotGridManager:
                     if content_key and content_key in seen_contents:
                         continue
                     seen_contents.add(content_key)
-                    # Procesar attachment paths si existen
-                    attachment_paths = []
-                    if n["local_attachment_paths"]:
-                        for path in n["local_attachment_paths"].split(";"):
-                            path = path.strip()
-                            if path and os.path.exists(path):
-                                attachment_paths.append(path)
+
+                    attachment_paths, attachment_frames = self._resolve_note_attachments(
+                        n["local_attachment_paths"],
+                        n["attachment_info"],
+                    )
+
+                    replies = []
+                    if has_replies_table:
+                        cur.execute(
+                            "SELECT reply_sg_id, content, created_by, created_on "
+                            "FROM version_note_replies WHERE version_note_id = ? "
+                            "ORDER BY created_on ASC",
+                            (n["id"],),
+                        )
+                        for rep in cur.fetchall():
+                            replies.append(
+                                {
+                                    "reply_sg_id": rep["reply_sg_id"],
+                                    "user": rep["created_by"] or "",
+                                    "text": rep["content"] or "",
+                                    "date": rep["created_on"],
+                                }
+                            )
 
                     comments.append(
                         {
+                            "note_db_id": n["id"],
+                            "note_sg_id": n["note_sg_id"],
                             "user": n["created_by"] or "",
                             "text": n["content"] or "",
                             "date": n["created_on"],
                             "attachments": attachment_paths,
+                            "attachment_frames": attachment_frames,
                             "attachment_info": n["attachment_info"] or "",
                             "from_playlist": bool(n["from_playlist"] or 0),
                             "playlist_name": n["playlist_name"] or "",
+                            "replies": replies,
                         }
                     )
                 version_dict = {
+                    "project_name": shot_dict["project_name"],
+                    "shot_code": shot_dict["shot_name"],
+                    "shot_sg_id": shot_dict.get("shot_sg_id"),
+                    "task_sg_id": task_dict.get("task_sg_id"),
                     "project_sg_id": shot_dict.get("project_sg_id"),
                     "version_db_id": v["id"],
                     "version_sg_id": v["version_sg_id"] if "version_sg_id" in v.keys() else None,
@@ -1106,36 +1293,61 @@ class NukeOperations:
         Determina el archivo fuente para resolver el shot.
         Prioridad: si hay al menos un nodo Read seleccionado, usa el primero.
         Si no, usa el nombre del script abierto en Nuke.
-        Retorna (file_name, source) donde source es 'read_node' o 'script'.
+        Retorna (file_path, source) donde source es 'read_node' o 'script'. La
+        ruta va completa: su disco dice si el shot es de Studio o de Client.
         """
+        if nuke is None:
+            return None, 'script'
+
         selected_reads = nuke.selectedNodes('Read')
         if selected_reads:
             read_node = selected_reads[0]
             file_path = read_node['file'].value()
             if file_path:
-                file_name = os.path.basename(file_path)
-                debug_print(f"Read node seleccionado — usando archivo: {file_name}")
-                return file_name, 'read_node'
+                debug_print(f"Read node seleccionado — usando archivo: {file_path}")
+                return file_path, 'read_node'
 
         file_path = nuke.root().name()
         if not file_path or file_path == "Root":
             return None, 'script'
-        return os.path.basename(file_path), 'script'
+        return file_path, 'script'
+
+    def extract_current_context(self):
+        """Extrae contexto `{file_name, file_path, source, project_name, shot_code, task_name, version_number}`."""
+        file_path, source = self._get_source_file_name()
+        if file_path is None:
+            return None
+        file_name = file_path.replace("\\", "/").rsplit("/", 1)[-1]
+        # Un Read con ruta relativa o con TCL esta donde esta el script.
+        if not re.match(r"^([A-Za-z]:)?[\\/]", file_path) and nuke is not None:
+            file_path = nuke.root().name()
+        base_name, version_number = self.parse_nuke_script_name(file_name)
+        return {
+            "file_name": file_name,
+            "file_path": file_path,
+            "source": source,
+            "base_name": base_name,
+            "version_number": version_number,
+            "project_name": extract_project_name(base_name),
+            "shot_code": extract_shot_code(base_name),
+            "task_name": self.infer_task_name(base_name),
+        }
 
     def process_current_script(self):
         debug_print("Processing current Nuke script...")
 
-        file_name, source = self._get_source_file_name()
-        debug_print(f"Source: {source}, file_name: {file_name}")
-
-        if file_name is None:
+        ctx = self.extract_current_context()
+        if ctx is None:
             debug_print("No se encontro un script activo en Nuke.", level="warning")
             return []
 
-        base_name, version_number = self.parse_nuke_script_name(file_name)
-        project_name = extract_project_name(base_name)
-        shot_code = extract_shot_code(base_name)
-        active_task_name = self.infer_task_name(base_name)
+        file_name = ctx["file_name"]
+        source = ctx["source"]
+        base_name = ctx["base_name"]
+        version_number = ctx["version_number"]
+        project_name = ctx["project_name"]
+        shot_code = ctx["shot_code"]
+        active_task_name = ctx["task_name"]
 
         debug_print(
             f"{'Read node' if source == 'read_node' else 'Nuke script'} context:",
@@ -1147,12 +1359,13 @@ class NukeOperations:
             f"task='{active_task_name}'",
         )
 
-        QCoreApplication.processEvents()
+        if QCoreApplication is not None:
+            QCoreApplication.processEvents()
         shot = self.sg_manager.find_shot(project_name, shot_code)
         debug_print(f"Shot found: {shot}")
         if not shot:
             debug_print(
-                "No se encontro shot en pipesync.db para el script abierto.",
+                "No se encontro shot en DB local para el script abierto.",
                 f"project_name='{project_name}'",
                 f"shot_code='{shot_code}'",
                 level="warning",
@@ -1174,6 +1387,10 @@ class NukeOperations:
             display_version_number = match.group() if match else version["version_number"]
             version_info.append(
                 {
+                    "project_name": version.get("project_name"),
+                    "shot_code": version.get("shot_code"),
+                    "shot_sg_id": version.get("shot_sg_id"),
+                    "task_sg_id": version.get("task_sg_id"),
                     "version_number": display_version_number,
                     "version_description": version["version_description"] or "",
                     "version_date": version.get("version_date", ""),
@@ -1202,17 +1419,18 @@ class NukeOperations:
         ]
 
 
-class AddCommentWorker(QtCore.QThread):
+class AddCommentWorker(_QThreadBase):
     progress_changed = Signal(int, str)
     succeeded = Signal(int)
     failed = Signal(str)
 
-    def __init__(self, db_path, version, content, attachment_paths, parent=None):
+    def __init__(self, source, version, content, attachment_paths, request_key, parent=None):
         super(AddCommentWorker, self).__init__(parent)
-        self.db_path = db_path
+        self.source = source
         self.version = version
         self.content = content
         self.attachment_paths = attachment_paths
+        self.request_key = request_key
 
     def run(self):
         try:
@@ -1220,26 +1438,28 @@ class AddCommentWorker(QtCore.QThread):
                 raise RuntimeError("No se pudo cargar LGA_showFlowNotes_AddComment.py.")
 
             note_id = AddCommentHelper.submit_comment(
-                self.db_path,
-                self.version.get("project_sg_id"),
-                self.version.get("version_db_id"),
-                self.version.get("version_sg_id"),
+                self.source,
+                self.version,
                 self.content,
                 attachment_paths=self.attachment_paths,
                 progress_callback=self.progress_changed.emit,
+                request_key=self.request_key,
             )
             self.succeeded.emit(int(note_id))
         except Exception as exc:
             self.failed.emit(str(exc))
 
 
-class AddCommentDialog(QDialog):
+class AddCommentDialog(_QDialogBase):
     comment_added = Signal()
 
-    def __init__(self, db_path, version, parent=None):
+    def __init__(self, source, version, parent=None):
         super(AddCommentDialog, self).__init__(parent)
-        self.db_path = db_path
+        self.source = source
         self.version = version
+        # El mismo comentario reintentado lleva la misma clave: si el primer
+        # intento llego y se corto la respuesta, no se crea dos veces.
+        self._request_base = uuid.uuid4()
         self.attachment_paths = []
         self.worker = None
         self._build_ui()
@@ -1259,7 +1479,9 @@ class AddCommentDialog(QDialog):
         layout.setSpacing(10)
 
         raw_vn = self.version.get("version_number", "v???")
-        title = QLabel(f"Add Comment  |  {raw_vn}")
+        title = QLabel(
+            f"Add Comment  |  {raw_vn}  |  {ShotSyncBridge.label(self.source)}"
+        )
         title.setObjectName("flowNotesTitle")
         layout.addWidget(title)
 
@@ -1360,17 +1582,27 @@ class AddCommentDialog(QDialog):
 
         self._set_busy(True)
         self.status_label.setText("Enviando comentario...")
+        request_key = "tp-note:%s" % uuid.uuid5(
+            self._request_base, "\n".join([content] + self.attachment_paths)
+        ).hex
         self.worker = AddCommentWorker(
-            self.db_path,
+            self.source,
             self.version,
             content,
             list(self.attachment_paths),
+            request_key,
             self,
         )
         self.worker.progress_changed.connect(self.on_progress)
         self.worker.succeeded.connect(self.on_success)
         self.worker.failed.connect(self.on_error)
         self.worker.start()
+
+    def reject(self):
+        # Cerrar con el envio en curso destruiria el hilo que lo hace.
+        if self.worker is not None and self.worker.isRunning():
+            return
+        super(AddCommentDialog, self).reject()
 
     def on_progress(self, percent, message):
         self.status_label.setText(f"{message} ({percent}%)")
@@ -1386,21 +1618,23 @@ class AddCommentDialog(QDialog):
         show_error(self, "Add Comment", message)
 
 
-class GUIWindow(QWidget):
+class GUIWindow(_QWidgetBase):
     def __init__(self, hiero_ops, parent=None):
         super(GUIWindow, self).__init__(parent)
         self.hiero_ops = hiero_ops
-        self.db_path = getattr(hiero_ops.sg_manager, "db_path", "")
+        self.source = hiero_ops.sg_manager.source
         self.is_reviewer = False
-        if AddCommentHelper is not None:
-            try:
-                self.is_reviewer = AddCommentHelper.is_current_user_reviewer()
-            except Exception as exc:
-                debug_print("No se pudo leer Flow.SpecialRoles:", str(exc), level="warning")
+        try:
+            # Solo lee del disco: la ventana no espera a que la app responda.
+            self.is_reviewer = AddCommentHelper is not None and (
+                ShotSyncBridge.is_reviewer(self.source)
+            )
+        except Exception as exc:
+            debug_print("No se pudo leer roles Reviewer:", str(exc), level="warning")
         self.initUI()
 
     def initUI(self):
-        self.setWindowTitle("Info")
+        self.setWindowTitle(f"Info  |  {ShotSyncBridge.label(self.source)}")
         self.setObjectName("flowNotesContentWidget")
         self.setStyleSheet(SHOT_INFO_QSS)
         self.setMinimumSize(900, 700)
@@ -1522,7 +1756,7 @@ class GUIWindow(QWidget):
         return header
 
     def open_add_comment_dialog(self, version):
-        dialog = AddCommentDialog(self.db_path, version, self)
+        dialog = AddCommentDialog(self.source, version, self)
         dialog.comment_added.connect(self.refresh_results)
         dialog.exec_()
 
@@ -1634,9 +1868,38 @@ class GUIWindow(QWidget):
 
         # Attachments con frame info
         attachments = comment.get("attachments", []) or []
-        frame_texts = self._frame_texts_from_attachment_info(comment.get("attachment_info"))
+        frame_texts = comment.get("attachment_frames")
+        if frame_texts is None:
+            frame_texts = self._frame_texts_from_attachment_info(comment.get("attachment_info"))
         if attachments:
             wl.addWidget(self.create_thumbnails_widget(attachments, frame_texts))
+
+        # Replies asociados al comentario (si existen en version_note_replies)
+        for reply in comment.get("replies", []) or []:
+            rep_author = (reply.get("user") or "").strip()
+            rep_dt = _parse_pipesync_datetime(reply.get("date"))
+            rep_date_str = _format_friendly_date(rep_dt, include_time=True)
+            rep_header_html = (
+                f"<span style='color: {COLORS['txt_desc_title']}; font-size: 13px; font-weight: 600;'>Respuesta:</span>"
+                f"<span style='color: {COLORS['txt_desc_meta']}; font-size: 13px;'>"
+                f"&nbsp;(por {_user_name_span(rep_author)}, {_html_escape(rep_date_str)})</span>"
+            )
+            rep_header = QLabel(rep_header_html)
+            rep_header.setObjectName("flowVersionCommentHeader")
+            rep_header.setTextFormat(Qt.RichText)
+            rep_header.setWordWrap(True)
+            rep_header.setContentsMargins(16, 6, 0, 0)
+            wl.addWidget(rep_header)
+
+            rep_text = (reply.get("text") or "").strip()
+            if rep_text:
+                rep_esc = _html_escape(rep_text).replace("\n", "<br/>")
+                rep_content = QLabel(f"<span style='color: {COLORS['txt_body']};'>{rep_esc}</span>")
+                rep_content.setObjectName("flowVersionCommentContent")
+                rep_content.setTextFormat(Qt.RichText)
+                rep_content.setWordWrap(True)
+                rep_content.setContentsMargins(24, 0, 0, 0)
+                wl.addWidget(rep_content)
 
         return w
 
@@ -1707,7 +1970,11 @@ class GUIWindow(QWidget):
                 child.setParent(None)
 
         if not results:
-            no_results_label = QLabel("No se encontraron resultados")
+            app_name = ShotSyncBridge.label(self.source)
+            no_results_label = QLabel(
+                f"No se encontró este shot en {app_name}.\n"
+                f"Sincronizá {app_name} y volvé a abrir esta ventana."
+            )
             no_results_label.setAlignment(Qt.AlignCenter)
             no_results_label.setStyleSheet(
                 f"color: {UIColor.TEXT_DIM}; font-size: 14px;"
@@ -1738,29 +2005,21 @@ def show_flow_notes():
     global app, window
     debug_print("show_flow_notes() started.")
     try:
-        # Selecciona la ruta de la base de datos segun el sistema operativo
-        system_name = platform.system()
-        debug_print(f"Detected platform: {system_name}")
-        if system_name == "Windows":
-            db_path = r"C:/Portable/LGA/PipeSync/cache/pipesync.db"
-        elif system_name == "Darwin":  # macOS
-            db_path = "/Users/leg4/Library/Caches/LGA/PipeSync/pipesync.db"
-        else:
-            debug_print(f"Sistema operativo no soportado: {system_name}", level="error")
-            return
-
-        debug_print(f"Using PipeSync DB path: {db_path}")
-        if not os.path.exists(db_path):
-            debug_print(f"DB file not found at path: {db_path}", level="error")
-            texto = f"No se encontro la base de datos de PipeSync:\n{db_path}"
-            try:
-                show_error(None, "Show Flow Notes", texto)
-            except Exception:
-                nuke.message(texto)
-            return
+        probe_ops = NukeOperations(None)
+        script_ctx = probe_ops.extract_current_context() or {}
+        if not script_ctx:
+            raise ShotSyncBridge.BridgeError(
+                "Open a shot script or select a Read node first."
+            )
+        source = ShotSyncBridge.resolve_source(
+            script_ctx["project_name"], script_ctx["file_path"]
+        )
+        debug_print(
+            f"App resuelta: {ShotSyncBridge.label(source)}, db_path='{source.db_path}'"
+        )
 
         debug_print("Creating ShotGridManager and NukeOperations.")
-        sg_manager = ShotGridManager(db_path)
+        sg_manager = ShotGridManager(source)
         nuke_ops = NukeOperations(sg_manager)
 
         if not QApplication.instance():
@@ -1781,6 +2040,10 @@ def show_flow_notes():
         window.display_results(results)
         window.show()
         debug_print("show_flow_notes() completed.")
+    except ShotSyncBridge.BridgeError as exc:
+        # Un aviso para la persona, no una falla: ya dice que hacer.
+        debug_print("Show Flow Notes:", str(exc), level="warning")
+        show_warning(None, "Show Flow Notes", str(exc))
     except Exception as exc:
         debug_print("Unhandled error in show_flow_notes():", repr(exc), level="error")
         texto = f"Show Flow Notes fallo. Revisar log:\n{exc}"

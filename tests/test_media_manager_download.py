@@ -125,7 +125,59 @@ class ResolveWindowsTests(_Sandbox):
 
     def test_nothing_installed(self):
         self.assertIsNone(self._resolve(dl.FILEMANAGERS3))
+        self.assertIsNone(self._resolve(dl.SHOTSYNC_STUDIO))
         self.assertIsNone(self._resolve(dl.PIPESYNC_STUDIO))
+
+    def test_shotsync_env_override_wins_even_in_build_dir(self):
+        build_dir = self._windows_install("build", exe="ShotSync.exe")
+        exe_path = os.path.join(build_dir, "ShotSync.exe")
+        env = dict(self.env, SHOTSYNC_EXE=exe_path)
+        app = dl.resolve_lga_app(
+            dl.SHOTSYNC_STUDIO,
+            system="win32",
+            env=env,
+            home=self.home,
+            read_uninstall=lambda key: None,
+            default_paths=(),
+        )
+        self.assertIsNotNone(app)
+        self.assertEqual(app.source, "env")
+        self.assertEqual(app.executable, exe_path)
+
+    def test_shotsync_windows_default_env_expansion(self):
+        local_appdata = os.path.join(self.tmp.name, "localappdata")
+        install_dir = os.path.join(local_appdata, "Programs", "LGA", "ShotSync")
+        os.makedirs(install_dir)
+        exe_path = os.path.join(install_dir, "ShotSync.exe")
+        with open(exe_path, "wb") as handle:
+            handle.write(b"MZ")
+        env = dict(self.env, LOCALAPPDATA=local_appdata)
+        app = dl.resolve_lga_app(
+            dl.SHOTSYNC_STUDIO,
+            system="win32",
+            env=env,
+            home=self.home,
+            read_uninstall=lambda key: None,
+            default_paths=(r"%LOCALAPPDATA%\Programs\LGA\ShotSync",),
+        )
+        self.assertIsNotNone(app)
+        self.assertEqual(app.source, "default")
+        self.assertEqual(app.executable, exe_path)
+
+    def test_shotsync_uninstall_key_fallback(self):
+        folder = self._windows_install("sp_inst", exe="ShotSync.exe")
+        seen_keys = []
+
+        def fake_uninstall(key):
+            seen_keys.append(key)
+            if key == dl.SHOTSYNC_STUDIO.uninstall_key:
+                return ("1.00", folder)
+            return None
+
+        app = self._resolve(dl.SHOTSYNC_STUDIO, read_uninstall=fake_uninstall)
+        self.assertIsNotNone(app)
+        self.assertEqual(app.source, "uninstall")
+        self.assertEqual(seen_keys, [dl.SHOTSYNC_STUDIO.uninstall_key])
 
 
 class ResolveMacTests(_Sandbox):
@@ -201,6 +253,45 @@ class DownloadTargetTests(_Sandbox):
         _write_json(os.path.join(self.registry, "PipeSyncClient.json"), {"installPath": ps})
         self.assertIsNone(dl.resolve_download_target(**self._kwargs()))
 
+    def test_shotsync_client_does_not_count(self):
+        sp = self._windows_install("spc", exe="ShotSync.exe")
+        _write_json(os.path.join(self.registry, "ShotSyncClient.json"), {"installPath": sp})
+        self.assertIsNone(dl.resolve_download_target(**self._kwargs()))
+
+    def test_shotsync_preferred_over_pipesync_by_default(self):
+        sp = self._windows_install("sp", exe="ShotSync.exe")
+        ps = self._windows_install("ps", exe="PipeSync.exe")
+        _write_json(os.path.join(self.registry, "ShotSync.json"), {"installPath": sp})
+        _write_json(os.path.join(self.registry, "PipeSync.json"), {"installPath": ps})
+        target = dl.resolve_download_target(**self._kwargs())
+        self.assertIsNotNone(target)
+        self.assertEqual(target.kind, "shotsync")
+        self.assertEqual(
+            dl.build_download_command(target.app, [r"T:\VFX-A\plate"], []),
+            [os.path.join(sp, "ShotSync.exe"), "--download", r"T:\VFX-A\plate"],
+        )
+
+    def test_context_pipesync_prefers_pipesync_over_shotsync(self):
+        sp = self._windows_install("sp", exe="ShotSync.exe")
+        ps = self._windows_install("ps", exe="PipeSync.exe")
+        _write_json(os.path.join(self.registry, "ShotSync.json"), {"installPath": sp})
+        _write_json(os.path.join(self.registry, "PipeSync.json"), {"installPath": ps})
+        target = dl.resolve_download_target(context="pipesync", **self._kwargs())
+        self.assertIsNotNone(target)
+        self.assertEqual(target.kind, "pipesync")
+        self.assertEqual(
+            dl.build_download_command(target.app, [], [r"T:\VFX-A\ref.mov"]),
+            [os.path.join(ps, "PipeSync.exe"), "--download-file", r"T:\VFX-A\ref.mov"],
+        )
+
+    def test_shotsync_env_exe_dispatches_download_command(self):
+        sp = self._windows_install("sp_custom", exe="ShotSync.exe")
+        env = dict(self.env, SHOTSYNC_EXE=os.path.join(sp, "ShotSync.exe"))
+        target = dl.resolve_download_target(**self._kwargs(env=env))
+        self.assertIsNotNone(target)
+        self.assertEqual(target.kind, "shotsync")
+        self.assertEqual(target.app.executable, os.path.join(sp, "ShotSync.exe"))
+
 
 class PlanTests(unittest.TestCase):
     def test_sequences_go_by_folder_and_files_by_path(self):
@@ -261,12 +352,29 @@ class CommandTests(unittest.TestCase):
     def test_launch_does_not_use_shell(self):
         llamadas = []
 
-        def popen(cmd, shell):
+        def popen(cmd, shell, env):
             llamadas.append((cmd, shell))
             return "proc"
 
         self.assertEqual(dl.launch(["x.exe", "--download", "a"], popen=popen), "proc")
         self.assertEqual(llamadas, [(["x.exe", "--download", "a"], False)])
+
+
+class HostNameTests(_Sandbox):
+    def test_names_the_installed_app(self):
+        installed = []
+        resolve = lambda spec: spec.name in installed or None
+        self.assertEqual(dl.lga_host_name(resolve), "ShotSync")
+        installed.append("PipeSync")
+        self.assertEqual(dl.lga_host_name(resolve), "PipeSync")
+        installed.append("ShotSync")
+        self.assertEqual(dl.lga_host_name(resolve), "ShotSync")
+
+    def test_client_names_follow_the_installers(self):
+        self.assertEqual(dl.SHOTSYNC_CLIENT.windows_executable, "ShotSync_Client.exe")
+        self.assertEqual(dl.PIPESYNC_CLIENT.uninstall_key, "PipeSync Client_is1")
+        self.assertIn(r"C:\Portable\LGA\PipeSync_Client", dl.PIPESYNC_CLIENT.windows_defaults)
+        self.assertIn("/Applications/LGA ShotSync Client.app", dl.SHOTSYNC_CLIENT.mac_defaults)
 
 
 if __name__ == "__main__":

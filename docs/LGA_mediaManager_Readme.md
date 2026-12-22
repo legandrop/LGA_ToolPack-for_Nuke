@@ -362,10 +362,20 @@ se busca —y sólo el hallazgo de FileManager S3 se cachea por sesión: si falt
 la próxima apertura vuelve a mirar, para que instalarlo y reabrir alcance—:
 
 1. **FileManager S3.** Si está, descarga con su CLI.
-2. Si no está, **PipeSync studio** (no la edición Client). PipeSync acepta
-   los mismos `--download` / `--download-file` (ver `Doc_CLI_DragDrop.md` en
-   su repo), así que el comando es idéntico y sólo cambia el ejecutable.
-3. Sin ninguna de las dos, la barra queda como estaba.
+2. Si no está, la primera edición Studio que haya, en este orden:
+   **ShotSync**, **ShotPipe** (su nombre anterior) y **PipeSync**. Aceptan
+   los mismos `--download` / `--download-file`, así que el comando es
+   idéntico y sólo cambia el ejecutable.
+3. Sin ninguna, la barra queda sin el botón. Una máquina que sólo tiene
+   ediciones Client tampoco lo tiene.
+
+**Un proyecto del lado Client se pide a la app de ese lado.** Al apretar
+Download, `LGA_ShotSync_Bridge.resolve_download()` mira de dónde sale cada
+ruta (las reglas están en `LGA_showFlowNotes.md`, sección 3): si es de Client
+va a FileManager S3 con `--context client`, o a la edición Client que tiene el
+proyecto. Una selección que mezcla Studio y Client, o un proyecto que no se
+sabe de qué lado es, muestra un aviso y no pide nada. Sin una base de una
+edición Client en la máquina no se mira nada de esto.
 
 **Cómo se detecta cada app** es lo mismo que hace el card de LGA Updates del
 Tools tab de PipeSync (`UpdateProbe.cpp`), y lo que ya hacía
@@ -383,9 +393,9 @@ Una clave huérfana o un JSON viejo no cuentan.
 
 **El plan.** Una fila que es secuencia (`nombre.####.exr[1001-1129]`, o con un
 `%d` de printf) se pide por su **carpeta** con `--download`; un archivo suelto,
-por su ruta con `--download-file`. Todo va en **una sola invocación** del CLI,
-sin `--context`: sin ese flag cada app usa el contexto de su edición
-(`edition.ini` en FileManager S3, el nombre del exe en PipeSync), que es lo que
+por su ruta con `--download-file`. Todo va en **una sola invocación** del CLI.
+En Studio va sin `--context`: sin ese flag cada app usa el contexto de su edición
+(`edition.ini` en FileManager S3, el nombre del exe en ShotSync y PipeSync), que es lo que
 tiene que mandar en la máquina del artista. Las rutas sin raíz `VFX-` se
 omiten y se avisan, porque el CLI las rechaza.
 
@@ -568,7 +578,7 @@ Training_250715_215458.110000.cat   →  Training_250715_215458.#.cat [110000-15
 | `py/LGA_MediaManager_config.py` | `load_settings()`, `format_ini()`, `save_settings()`, `get_write_path()`, `DEFAULT_*` |
 | `py/LGA_MediaManager_paths.py` | `parse_path()`, `resolve()`, `scanning_parent()` |
 | `py/LGA_MediaManager_collect.py` | `analizar_estructura()`, `raiz_de_collect()`, `destino_del_script()`, `revisar_destino()`, `contenido_de_destino()`, `accion_para()`, `armar_plan()`, `_sin_colision()`, `archivos_de_secuencia()`, `archivos_de()`, `carpetas_a_crear()`, `inventario()`, `aplicar_rutas()`, `deshacer()`, `guardar_como()`, las `ACTION_*` y las `DESTINO_*` |
-| `py/LGA_MediaManager_download.py` | la descarga desde Wasabi por FileManager S3 |
+| `py/LGA_MediaManager_download.py` | la detección de las apps LGA y la descarga (`STUDIO_APPS`, `CLIENT_APPS`, `resolve_lga_app()`, `resolve_download_target()`, `plan_download()`, `build_download_command()`, `launch()`) |
 | `py/LGA_MediaManager_logging.py` | `setup_debug_logging()`, `configure_logger()`, `get_log_file_path()`, `debug_print()`: el log va a `logs/LGA_mediaManager.log` y se pisa en cada corrida |
 | `py/LGA_NodeFiles.py` | `collect_entries()`, `walk_group()`, `role_for()`, `is_folder_knob()`, `resolve_against()`, `KNOB_ROLES`, `FOLDER_KNOBS`, `RECURSE_CLASSES` |
 | `py/LGA_MediaManager_utils.py` | `PathDelegate`, `ReadCellDelegate`, `TransparentTextDelegate`, `paint_row_separator()`, `tinted_icon()`, `ProgressWindow`, `BatchWorker`, `CopyWorker`, `DeleteWorker`, `expand_sequence()`, `ScannerWorker`, `RelinkSearchWorker`, `PathResolveWorker`, los `COL_*` |
