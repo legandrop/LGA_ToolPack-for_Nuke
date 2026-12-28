@@ -116,16 +116,16 @@ Luego `find_task(shot, task_name)` busca dentro de `shot["tasks"]` por `task_typ
 
 **Por qué importa.** Un proyecto puede existir en Studio y en Client, con los mismos nombres de shot y otros ids. Leer una base y mandar la nota por la otra app la dejaría en otra versión.
 
-1. **Qué apps hay.** `resolve_lga_app()` de `LGA_MediaManager_download.py`: variable `SHOTSYNC_EXE` / `SHOTPIPE_EXE` / `PIPESYNC_EXE`, registro compartido `<Perfil>.json`, clave de desinstalación y carpetas por defecto. La edición la dice el nombre del ejecutable, y nunca se acepta uno por el otro.
+1. **Qué apps hay.** `resolve_lga_app()` de `LGA_MediaManager_download.py`: variable `SHOTSYNC_EXE` / `SHOTPIPE_EXE` / `PIPESYNC_EXE`, registro compartido `<Perfil>.json`, clave de desinstalación y carpetas por defecto. Desde la 1.12 ShotSync es una sola app para los dos lados, así que su lado Client es ese mismo `ShotSync.exe`. En las anteriores y en PipeSync la edición la dice el nombre del ejecutable, y nunca se acepta uno por el otro. La versión sale de `ShotSync.json` o `ShotSyncClient.json`, la más alta de las dos: cada lado anota la suya al abrirse. Una ShotSync anterior o de versión desconocida, sin `ShotSync_Client.exe`, no se usa para Client: si el proyecto es de ahí, avisa.
 2. **La base** es la de esa instalación: `<carpeta>\cache\pipesync.db` en Studio y `<carpeta>\cacheClient\pipesync.db` en Client; en macOS, `~/Library/Caches/LGA/<Perfil>/pipesync.db`.
 3. **Studio:** una sola base, la primera con proyectos en el orden ShotSync, ShotPipe, PipeSync. A las otras no se les pregunta, aunque tengan el proyecto: después del pase quedan viejas. `LGA_BACKEND_PREFERENCE=pipesync` pone PipeSync adelante.
 4. **Client:** la app que tenga el proyecto. Si lo tienen dos, error.
-5. **En los dos lados:** decide el disco del archivo, comparado con el disco de trabajo de cada edición (`App.AltTPath` de su `config.secure`; sin cargar es `N:` en ShotSync Client y `T:` en las demás). Si no se puede leer, o las dos usan el mismo disco, error.
-6. **El archivo está en el disco de un lado y el proyecto sólo en el otro:** error.
+5. **En los dos lados:** decide el disco del archivo, comparado con el disco de trabajo de cada edición (`App.AltTPath` de su `config.secure`; sin cargar es `N:` en el lado Client de ShotSync y `T:` en las demás). Si no se puede leer, o las dos usan el mismo disco, error.
+6. **En un solo lado:** es ése, salvo que el archivo esté en el disco del otro (error). Si no está en el disco de ninguno, el otro lado se descarta sólo si su base está y se conoce su disco, o si nunca se usó en esa PC; si no, error.
 
 Una base que no se puede leer es un error y no un «no está». Todos los errores son `BridgeError`, con el texto que ve la persona, y en ninguno se manda nada.
 
-**La línea de comandos.** `--context studio|client` se agrega recién con ShotSync 1.11: las anteriores aceptan el pedido y corren igual en Studio. A Client se le habla siempre por `ShotSync_Client.exe`. Antes de mandar una nota se pide `--session-info`, y si la respuesta no dice la edición pedida se corta ahí.
+**La línea de comandos.** `--context studio|client` se agrega recién con ShotSync 1.11: las anteriores aceptan el pedido y corren igual en Studio. A una ShotSync 1.11 o anterior se le habla en Client por `ShotSync_Client.exe`; desde la 1.12, por `ShotSync.exe --context client`. No importa qué lado esté mostrando la ventana. Antes de mandar una nota se pide `--session-info`, y si la respuesta no dice la edición pedida se corta ahí.
 
 ---
 
@@ -181,7 +181,8 @@ Una base que no se puede leer es un error y no un «no está». Todos los errore
 - `session_info`, `require_session`, `run_command`, `upload_attachment`, `web_url` — la línea de comandos de ShotSync
 - `can_comment`, `check_shot` — a quién se le ofrece Add Comment y si el servidor lo deja comentar en ese shot
 - `current_user`, `flow_section` — la persona y su configuración de Flow, del perfil de esa edición
-- `resolve_download` — con qué app se baja una selección del Media Manager
+- `_shotsync_version`, `_sides_from_path`, `_is_used` — si esa ShotSync sirve para Client, y qué dice el disco del archivo
+- `resolve_download`, `_check_filemanagers3_side` — con qué app y de qué lado se baja una selección del Media Manager
 - `BridgeError`, `NoLocalData`, `ProjectNotFound`, `RequestRejected`, `ShotNotAllowed` — los errores para mostrar
 
 `C:\Users\leg4-pc\.nuke\LGA_ToolPack\py\LGA_MediaManager_download.py`

@@ -372,10 +372,14 @@ la próxima apertura vuelve a mirar, para que instalarlo y reabrir alcance—:
 **Un proyecto del lado Client se pide a la app de ese lado.** Al apretar
 Download, `LGA_ShotSync_Bridge.resolve_download()` mira de dónde sale cada
 ruta (las reglas están en `LGA_showFlowNotes.md`, sección 3): si es de Client
-va a FileManager S3 con `--context client`, o a la edición Client que tiene el
-proyecto. Una selección que mezcla Studio y Client, o un proyecto que no se
-sabe de qué lado es, muestra un aviso y no pide nada. Sin una base de una
-edición Client en la máquina no se mira nada de esto.
+va a FileManager S3 o a ShotSync con `--context client`, o a la edición Client
+que tiene el proyecto. Una selección que mezcla Studio y Client, o un proyecto
+que no se sabe de qué lado es, muestra un aviso y no pide nada. Un proyecto que
+no está en ninguna base se pide en Studio sólo si el archivo está en el disco de
+trabajo de Studio. Tampoco se pide nada si a Client le falta la configuración, o
+si FileManager S3 no tiene claves de Wasabi de ese lado: usaría el otro sin
+avisar. En una máquina que sólo tiene PipeSync Studio o FileManager S3 no se
+mira nada de esto.
 
 **Cómo se detecta cada app** es lo mismo que hace el card de LGA Updates del
 Tools tab de PipeSync (`UpdateProbe.cpp`), y lo que ya hacía
@@ -394,9 +398,9 @@ Una clave huérfana o un JSON viejo no cuentan.
 **El plan.** Una fila que es secuencia (`nombre.####.exr[1001-1129]`, o con un
 `%d` de printf) se pide por su **carpeta** con `--download`; un archivo suelto,
 por su ruta con `--download-file`. Todo va en **una sola invocación** del CLI.
-En Studio va sin `--context`: sin ese flag cada app usa el contexto de su edición
-(`edition.ini` en FileManager S3, el nombre del exe en ShotSync y PipeSync), que es lo que
-tiene que mandar en la máquina del artista. Las rutas sin raíz `VFX-` se
+El lado va siempre dicho con `--context`, también en Studio: sin ese flag la app
+usa uno por su cuenta. Va sin él sólo a PipeSync y a una ShotSync anterior a la
+1.11, donde lo dice el ejecutable, y en una máquina sin ninguna app para Client. Las rutas sin raíz `VFX-` se
 omiten y se avisan, porque el CLI las rechaza.
 
 **Después del lanzamiento no se espera nada.** La descarga la muestra la app

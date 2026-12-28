@@ -17,10 +17,9 @@ _______________________________________________________________________
   para las notas y para Show in Flow.
 
   El comando se arma como en LGA_NKS_FileManagerS3Launcher de HieroTools
-  -exe directo en Windows, `open -na` en macOS-. Sin --context, cada app usa
-  el contexto por defecto de su edicion; un proyecto del lado client se pide
-  aparte (`LGA_ShotSync_Bridge.resolve_download`). Y sin --download-latest: se pide
-  exactamente la version que muestra la fila.
+  -exe directo en Windows, `open -na` en macOS-. De que lado se baja, y con
+  que --context, lo dice `LGA_ShotSync_Bridge.resolve_download`. Y sin
+  --download-latest: se pide exactamente la version que muestra la fila.
 
   Sin Qt ni nuke a proposito: los helpers se prueban desde tests/.
 
@@ -612,8 +611,8 @@ def build_download_command(app, folders, files, context=None):
     """
     El comando de descarga, o None si no hay nada que pedir. Sirve para
     FileManager S3, ShotSync y PipeSync, que aceptan los mismos flags. Todo va
-    en una sola invocacion. `context` es solo para FileManager S3; sin el,
-    manda la edicion instalada.
+    en una sola invocacion. `context` es el lado, para FileManager S3 y
+    ShotSync; sin el, manda la edicion instalada.
     """
     cli_args = []
     if folders:
@@ -633,7 +632,7 @@ def clean_environment(env=None):
     """
     El entorno para lanzar una app LGA, sin la edicion heredada. Un Nuke
     abierto desde ShotSync o PipeSync trae `<APP>_CONTEXT` y sus rutas, que
-    le ganan al nombre del .exe: ShotSync_Client.exe correria en Studio.
+    le ganan al nombre del .exe: PipeSync_Client.exe correria en Studio.
     """
     environment = dict(os.environ if env is None else env)
     for key in list(environment):

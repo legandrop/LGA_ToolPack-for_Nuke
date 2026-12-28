@@ -631,6 +631,170 @@ class DownloadSideTests(Sandbox):
         self.assertEqual(dl.clean_environment(env), {"SHOTSYNC_EXE": "y", "PATH": "z"})
 
 
+class SingleShotSyncTests(Sandbox):
+    """Desde la 1.12: un solo ShotSync.exe, y el lado se le pide con --context."""
+
+    def single(self, studio=("AMBOS", "SOLOST"), client=("AMBOS", "SOLOCL"), version="1.14",
+               client_config=True, client_registry=True, keys=()):
+        """`studio` o `client` en None: ese lado nunca bajo su base."""
+        exe = self.install("ShotSync", version=version, projects=studio or (),
+                           with_db=studio is not None)
+        folder = os.path.dirname(exe)
+        if client is not None:
+            os.makedirs(os.path.join(folder, "cacheClient"))
+            self.fill_db(os.path.join(folder, "cacheClient", "pipesync.db"), 2000, client, SHOT)
+        if client_registry:  # como en una PC real: con la version de la ultima vez
+            with open(os.path.join(self.registry, "ShotSyncClient.json"), "w") as stream:
+                json.dump({"installPath": folder, "executable": exe, "version": "1.12"}, stream)
+        wasabi = {"AccessKey": "a", "SecretKey": "b"}
+        for profile in ("ShotSync", "ShotSyncClient")[:2 if client_config else 1]:
+            self.write_config(profile, {"Wasabi": wasabi if profile in keys else {}})
+        return exe
+
+    def side(self, project, drive):
+        """El lado de las notas y Show in Flow, o el error."""
+        try:
+            source = self.resolve(script(drive, project=project), project)
+        except bridge.BridgeError as error:
+            return type(error).__name__
+        self.assertEqual(source.context, source.spec.edition)
+        self.assertEqual(os.path.basename(os.path.dirname(source.db_path)),
+                         "cacheClient" if source.spec.edition == "client" else "cache")
+        return source.context
+
+    def command(self, project, drive, target=None):
+        """Los argumentos del Download, o None si no pide nada."""
+        target = target or dl.DownloadTarget("shotsync", self.find(dl.SHOTSYNC_STUDIO))
+        folder = os.path.dirname(script(drive, project=project))
+        try:
+            app, context = bridge.resolve_download(target, [folder], **self.host())
+        except bridge.BridgeError:
+            return None
+        command = dl.build_download_command(app, [folder], [], context)
+        self.assertEqual(command[-2:], ["--download", folder])
+        return command[:-2]
+
+    def assert_side(self, project, drive, side):
+        """El mismo lado en las notas y en el Download; None es que no se elige."""
+        exe = self.find(dl.SHOTSYNC_STUDIO).executable
+        got = self.side(project, drive)
+        self.assertEqual(got if got in ("studio", "client") else None, side)
+        self.assertEqual(self.command(project, drive),
+                         [exe, "--context", side] if side else None)
+
+    def test_each_project_goes_to_its_side(self):
+        self.single()
+        for project, drive, side in (
+            ("SOLOST", "T:", "studio"), ("SOLOCL", "N:", "client"),
+            ("AMBOS", "T:", "studio"), ("AMBOS", "N:", "client"),
+            ("AMBOS", "D:", None), ("SOLOST", "N:", None), ("SOLOCL", "T:", None),
+            ("SOLOST", "D:", "studio"), ("SOLOCL", "D:", "client"),
+        ):
+            with self.subTest(project=project, drive=drive):
+                self.assert_side(project, drive, side)
+
+    def test_old_pipesync_installs_do_not_change_the_choice(self):
+        self.single()
+        self.install("PipeSync", projects=("AMBOS", "SOLOST", "SOLOCL", "VIEJO"))
+        self.install("PipeSyncClient", projects=("OTRO",), drive="N:/")
+        for project, drive, side in (("SOLOST", "T:", "studio"), ("SOLOCL", "N:", "client"),
+                                     ("AMBOS", "T:", "studio"), ("AMBOS", "N:", "client")):
+            with self.subTest(project=project, drive=drive):
+                self.assert_side(project, drive, side)
+        self.assertEqual(self.side("VIEJO", "T:"), "ProjectNotFound")
+
+    def test_project_in_no_database(self):
+        exe = self.single()
+        for drive in ("T:", "N:", "D:"):
+            self.assertEqual(self.side("NUEVO", drive), "ProjectNotFound")
+        # El disco de Studio si dice de que lado es; los otros no se piden.
+        self.assertEqual(self.command("NUEVO", "T:"), [exe, "--context", "studio"])
+        self.assertIsNone(self.command("NUEVO", "N:"))
+        self.assertIsNone(self.command("NUEVO", "D:"))
+
+    def test_client_profile_missing(self):
+        self.single(client_config=False)
+        for drive in ("T:", "N:"):
+            self.assert_side("AMBOS", drive, None)
+        self.assert_side("SOLOST", "T:", "studio")
+        self.assert_side("SOLOST", "N:", None)
+        self.assertIsNone(self.command("SOLOCL", "N:"))
+
+    def test_client_without_database(self):
+        self.single(client=None)
+        self.assert_side("AMBOS", "T:", "studio")
+        self.assert_side("AMBOS", "N:", None)
+        self.assert_side("AMBOS", "D:", None)
+
+    def test_client_never_used(self):
+        self.single(client=None, client_config=False, client_registry=False)
+        self.assert_side("AMBOS", "T:", "studio")
+        self.assert_side("AMBOS", "D:", "studio")
+        self.assert_side("AMBOS", "N:", None)
+
+    def test_studio_without_database(self):
+        self.single(studio=None)
+        self.assert_side("AMBOS", "N:", "client")
+        self.assert_side("AMBOS", "T:", None)
+
+    def test_version_too_old_or_unknown_for_client(self):
+        for version in ("1.10", ""):
+            with self.subTest(version):
+                self.setUp()  # otra PC
+                self.single(version=version, client_registry=False)
+                self.assertEqual(self.side("SOLOCL", "N:"), "BridgeError")
+                self.assertIsNone(self.command("SOLOCL", "N:"))
+                self.assertIsNone(self.command("AMBOS", "N:"))
+                self.assertIsNotNone(self.command("AMBOS", "T:"))
+
+    def test_version_from_the_client_registry(self):
+        # Se actualizo y desde entonces solo se abrio en Client.
+        self.single(version="1.11")
+        self.assert_side("SOLOCL", "N:", "client")
+
+    def test_two_executables_until_1_11(self):
+        studio = self.install("ShotSync", version="1.11", projects=("AMBOS", "SOLOST"))
+        client = self.install("ShotSyncClient", version="1.11", projects=("AMBOS", "SOLOCL"))
+        for project, drive, expected in (
+            ("SOLOST", "T:", [studio, "--context", "studio"]),
+            ("AMBOS", "T:", [studio, "--context", "studio"]),
+            ("SOLOCL", "N:", [client, "--context", "client"]),
+            ("AMBOS", "N:", [client, "--context", "client"]),
+        ):
+            with self.subTest(project=project, drive=drive):
+                self.assertEqual(self.command(project, drive), expected)
+                self.assertEqual(self.side(project, drive), expected[2])
+
+    def test_filemanagers3_gets_the_side_only_if_it_has_its_keys(self):
+        fm = DownloadSideTests.FM
+        self.single(keys=("ShotSync", "ShotSyncClient"))
+        self.assertEqual(self.command("AMBOS", "T:", fm), ["fm.exe", "--context", "studio"])
+        self.assertEqual(self.command("AMBOS", "N:", fm), ["fm.exe", "--context", "client"])
+        self.write_config("ShotSyncClient", {})
+        self.assertIsNone(self.command("AMBOS", "N:", fm))
+
+    def test_show_in_flow_and_label(self):
+        self.single(client=("PROJA",))
+        cli = FakeCli("client")
+        url = show_in_flow.resolve_task_url_for_script(script("N:"), run=cli, **self.host())
+        self.assertEqual(url, WEB + "/detail/Task/2003?site=client")
+        self.assertEqual(cli.calls[0][1:], ["--session-info", "--context", "client"])
+        self.assertEqual(bridge.label(self.resolve(script("N:"))), "ShotSync (Client)")
+
+
+class SingleShotSyncMacTests(Sandbox):
+    system = "darwin"
+
+    def test_client_is_the_same_bundle(self):
+        exe = self.install("ShotSync", version="1.14", projects=("OTRO",))
+        cache = os.path.join(self.home, "Library", "Caches", "LGA", "ShotSyncClient")
+        os.makedirs(cache)
+        self.fill_db(os.path.join(cache, "pipesync.db"), 2000, ("PROJA",), SHOT)
+        self.write_config("ShotSyncClient", {})
+        source = self.resolve("/Volumes/N/VFX-PROJA/010/x.nk")
+        self.assertEqual((source.command, source.context), (exe, "client"))
+
+
 class ProcessTests(unittest.TestCase):
     def test_real_process_does_not_inherit_the_edition(self):
         with mock.patch.dict(os.environ, SHOTSYNC_CONTEXT="client"):

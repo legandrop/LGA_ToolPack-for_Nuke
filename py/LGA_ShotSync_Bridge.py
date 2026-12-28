@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_ShotSync_Bridge v1.00 | Lega
+  LGA_ShotSync_Bridge v1.01 | Lega
 
   De que app y de que edicion (Studio o Client) sale un proyecto, y como
   se le habla a esa app sin abrir su ventana. Lo usan Show Flow Notes,
@@ -9,16 +9,22 @@ ____________________________________________________________________
   nuke: se prueba desde tests/.
 
   Reglas:
-    - Cada edicion usa SOLO lo suyo: su base, su perfil y su ejecutable.
-      Un mismo shot existe en los dos lados con ids distintos, asi que
-      cruzarlos mandaria una nota a otra version.
+    - Cada lado usa SOLO lo suyo: su base y su perfil. Un mismo shot existe
+      en los dos con ids distintos, asi que cruzarlos mandaria una nota a
+      otra version.
+    - Desde la 1.12 hay una sola ShotSync, y el lado se le pide con
+      --context. Las anteriores y PipeSync tienen un ejecutable por lado.
     - En Studio manda ShotSync, despues ShotPipe (su nombre anterior) y
       despues PipeSync: la primera que tenga proyectos. A las otras no se
       les pregunta, porque su base quedo vieja.
     - En Client decide el proyecto, que puede seguir en PipeSync Client.
     - Un proyecto que esta en los dos lados se decide por el disco donde
-      esta el archivo. Si no alcanza, BridgeError: no se elige uno.
+      esta el archivo. Si no alcanza, BridgeError: no se elige uno, y
+      Studio nunca es lo que queda por descarte.
 
+  v1.01: Reconoce el lado Client de la ShotSync unica: antes lo buscaba en un
+         ShotSync_Client.exe que ya no existe y todo salia por Studio. El
+         Download dice siempre el lado.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -43,6 +49,9 @@ CLIENT = "client"
 # acepta `--context client` y corre igual en Studio.
 CONTEXT_VERSION = (1, 110)
 
+# Desde esta version ShotSync.exe es tambien la app del lado Client.
+SINGLE_APP_VERSION = (1, 120)
+
 _SESSION_TTL_SEC = 60.0
 _session_cache = {}
 # Shots donde el servidor ya dijo que la persona puede comentar.
@@ -51,7 +60,8 @@ _open_shots = set()
 # Que app, que base y como se la ejecuta. `spec` es la ficha de la edicion;
 # `app`, la instalacion. `command` es el binario (en macOS, el de adentro del
 # bundle) y `context` el valor de --context, o "" si esa version no lo cumple.
-Source = namedtuple("Source", "spec app db_path command context")
+# `problem` es por que no se la puede usar, para mostrarlo, o "" si se puede.
+Source = namedtuple("Source", "spec app db_path command context problem")
 
 
 class BridgeError(RuntimeError):
@@ -86,7 +96,7 @@ class ProjectNotFound(BridgeError):
 
 
 def label(source):
-    """El nombre de la app como se lo muestra: "ShotSync", "PipeSync Client"."""
+    """El nombre de la app como se lo muestra: "ShotSync (Client)", "PipeSync Client"."""
     return source.spec.name
 
 
@@ -145,23 +155,64 @@ def _db_candidates(spec, app, home=None):
     return [os.path.join(folder, "pipesync.db") for folder in folders]
 
 
-def _source(spec, app, home):
+def _source(spec, app, home, version=None, problem=""):
     db_path = next(
         (path for path in _db_candidates(spec, app, home) if os.path.isfile(path)), ""
     )
-    modern = _version_tuple(app.version) >= CONTEXT_VERSION
-    context = spec.edition if spec.kind == "shotsync" and modern else ""
-    return Source(spec, app, db_path, _command_path(spec, app), context)
+    version = version or _version_tuple(app.version)
+    # Sin saber la version, pedirle Studio no hace dano: una vieja ya corre ahi.
+    known = version >= CONTEXT_VERSION or (version == (0, 0) and spec.edition == STUDIO)
+    context = spec.edition if spec.kind == "shotsync" and known else ""
+    return Source(spec, app, db_path, _command_path(spec, app), context, problem)
+
+
+def _shotsync_version(app, **host):
+    """
+    La version de esta ShotSync, o (0, 0) si no se sabe. Cada lado anota la suya
+    en su registro al abrirse, asi que uno puede haber quedado atrasado; y una
+    app encontrada por su carpeta no trae ninguna.
+    """
+    versions = [_version_tuple(app.version)]
+    folder = os.path.normcase(os.path.join(app.install_path, ""))
+    registry = apps.registry_directory(**host)
+    for spec in (apps.SHOTSYNC_STUDIO, apps.SHOTSYNC_CLIENT):
+        entry = apps._read_json(os.path.join(registry, spec.profiles[0] + ".json"))
+        executable = os.path.normpath(str(entry.get("executable") or ""))
+        if os.path.normcase(os.path.join(executable, "")).startswith(folder):
+            versions.append(_version_tuple(entry.get("version")))
+    return max(versions)
 
 
 def installed_sources(system=None, env=None, home=None, resolve=None):
-    """Las apps instaladas, Studio primero y por prioridad en cada edicion."""
+    """
+    Las apps instaladas, Studio primero y por prioridad en cada edicion.
+
+    El lado Client de ShotSync es la misma app de Studio desde la 1.12. En una
+    anterior es su ShotSync_Client.exe; si no esta, queda igual en la lista,
+    con `problem`: sus proyectos existen y no se los puede tomar por Studio.
+    """
+    host = {"system": system, "env": env, "home": home}
     resolve = resolve or apps.resolve_lga_app
     found = []
+    shotsync, version = None, (0, 0)
     for spec in apps.STUDIO_APPS + apps.CLIENT_APPS:
-        app = resolve(spec, system=system, env=env, home=home)
+        app = resolve(spec, **host)
+        problem = ""
+        if spec is apps.SHOTSYNC_STUDIO and app is not None:
+            shotsync, version = app, _shotsync_version(app, **host)
+        elif spec is apps.SHOTSYNC_CLIENT and shotsync is not None:
+            single = version >= SINGLE_APP_VERSION
+            if single or app is None:
+                app = shotsync
+                spec = spec._replace(name="ShotSync (Client)")
+                problem = "" if single else (
+                    "Client projects need ShotSync 1.12 or later.\n"
+                    "Open ShotSync, update it if needed, and try again."
+                )
         if app is not None:
-            found.append(_source(spec, app, home))
+            found.append(
+                _source(spec, app, home, version if app is shotsync else None, problem)
+            )
     return found
 
 
@@ -223,15 +274,35 @@ def _normalize_root(path):
     return re.sub(r"/+", "/", str(path or "").strip().replace("\\", "/")).rstrip("/").lower()
 
 
+def _profile_path(source, suffix, system=None, env=None, home=None):
+    root = apps.registry_directory(system, env=env, home=home)
+    return os.path.join(root, source.spec.profiles[0] + suffix)
+
+
+def _has_config(source, **host):
+    return os.path.isfile(_profile_path(source, os.sep + "config.secure", **host))
+
+
+def _is_used(source, **host):
+    """Si en esta PC se uso ese lado: tiene base, configuracion o registro."""
+    return (
+        bool(source.db_path)
+        or _has_config(source, **host)
+        or os.path.isfile(_profile_path(source, ".json", **host))
+    )
+
+
 def _work_root(source, system=None, env=None, home=None):
     """
-    El disco de trabajo de esta edicion. Vacio en la configuracion es el disco
-    por defecto de la app: N: en ShotSync Client y T: en todas las demas.
-    Devuelve "" si la configuracion no se pudo leer.
+    El disco de trabajo de esta edicion. Vacio en la configuracion, o en un lado
+    que nunca se uso, es el disco por defecto de la app: N: en ShotSync Client y
+    T: en todas las demas. Devuelve "" si la configuracion falta o no se lee.
     """
     config = _read_profile(source, system, env, home)
     if not isinstance(config, dict):
-        return ""
+        if _is_used(source, system=system, env=env, home=home):
+            return ""
+        config = {}
     section = config.get("App")
     configured = section.get("AltTPath") if isinstance(section, dict) else ""
     if str(configured or "").strip():
@@ -243,25 +314,37 @@ def _work_root(source, system=None, env=None, home=None):
     return drive.lower() + ":"
 
 
-def _edition_from_path(file_path, by_edition, **host):
-    """La edicion cuyo disco contiene el archivo, o "" si no se puede saber."""
+def _sides_from_path(file_path, sources, **host):
+    """
+    `(lados, dudosos)`: en el disco de que lados esta el archivo, y de cuales
+    no se pudo saber el disco. Con un disco adentro de otro vale el de adentro.
+    """
     path = _normalize_root(file_path)
-    if not path:
-        return ""
-    roots = {
-        edition: _work_root(source, **host) for edition, source in by_edition.items()
-    }
-    if len(roots) < 2 or not all(roots.values()):
-        return ""
-    matches = [
-        (len(root), edition)
-        for edition, root in roots.items()
-        if path == root or path.startswith(root + "/")
-    ]
-    matches.sort(reverse=True)
-    if not matches or (len(matches) > 1 and matches[0][0] == matches[1][0]):
-        return ""
-    return matches[0][1]
+    longest, sides, unknown = 0, set(), set()
+    for source in sources:
+        root = _work_root(source, **host)
+        if not root:
+            unknown.add(source.spec.edition)
+        elif path == root or path.startswith(root + "/"):
+            if len(root) > longest:
+                longest, sides = len(root), set()
+            if len(root) == longest:
+                sides.add(source.spec.edition)
+    return sides, unknown
+
+
+def _sources_with_drive(installed, with_db):
+    """
+    Las apps cuyo disco cuenta: las que tienen base y, de un lado sin ninguna,
+    las instaladas. Una PipeSync vieja al lado de ShotSync no cuenta.
+    """
+    sides = {source.spec.edition for source in with_db}
+    return with_db + [s for s in installed if s.spec.edition not in sides]
+
+
+def _preference(env):
+    environment = os.environ if env is None else env
+    return str(environment.get("LGA_BACKEND_PREFERENCE") or "").strip().lower()
 
 
 def resolve_source(
@@ -276,9 +359,7 @@ def resolve_source(
     """
     host = {"system": system, "env": env, "home": home}
     installed = installed_sources(resolve=resolve, **host)
-    environment = os.environ if env is None else env
-    preference = str(environment.get("LGA_BACKEND_PREFERENCE") or "").strip().lower()
-    with_db = _sources_that_count(installed, preference)
+    with_db = _sources_that_count(installed, _preference(env))
     if not with_db:
         if installed:
             raise NoLocalData(
@@ -292,12 +373,9 @@ def resolve_source(
     if not project_name:
         raise BridgeError("The project could not be read from the file name.")
 
-    # `editions` es para saber cual es el disco de cada lado, aunque el
-    # proyecto falte ahi.
-    hits, editions = {}, {}
+    hits = {}
     for source in with_db:
         edition = source.spec.edition
-        editions.setdefault(edition, source)
         if not _has_project(source, project_name):
             continue
         if edition in hits:
@@ -314,24 +392,45 @@ def resolve_source(
             with_db,
         )
 
-    editions.update(hits)
-    side = _edition_from_path(file_path, editions, **host)
-    if side in hits:
-        return hits[side]
-    if side:
-        other = next(iter(hits.values()))
+    if len(hits) > 1:
+        sides, unknown = _sides_from_path(file_path, hits.values(), **host)
+        if unknown or len(sides) != 1:
+            raise BridgeError(
+                "Project %s is in both %s and %s, and the folder of this file does not "
+                "tell which one to use. Check the work drive in the Settings of both apps."
+                % (project_name, label(hits[STUDIO]), label(hits[CLIENT]))
+            )
+        return _usable(hits[sides.pop()])
+
+    # En una sola base. El otro lado se descarta si su base esta y no lo tiene,
+    # y el archivo no esta en su disco.
+    source = next(iter(hits.values()))
+    side = source.spec.edition
+    counted = _sources_with_drive(installed, with_db)
+    sides, unknown = _sides_from_path(file_path, counted, **host)
+    if sides and side not in sides:
+        other = next(iter(sides))
         raise BridgeError(
             "This file is on the %s drive, but project %s was only found in %s.\n"
-            "Sync %s and try again."
-            % (side.capitalize(), project_name, label(other), label(editions[side]))
+            "Sync the %s side and try again."
+            % (other.capitalize(), project_name, label(source), other.capitalize())
         )
-    if len(hits) == 1:
-        return next(iter(hits.values()))
-    raise BridgeError(
-        "Project %s is in both %s and %s, and the folder of this file does not\n"
-        "tell which one to use. Check the work drive in the Settings of both apps."
-        % (project_name, label(hits[STUDIO]), label(hits[CLIENT]))
-    )
+    unread = unknown | {
+        s.spec.edition for s in counted if not s.db_path and _is_used(s, **host)
+    }
+    if unread - {side} and sides != {side}:
+        raise BridgeError(
+            "Project %s was found in %s, but the folder of this file does not tell "
+            "whether it is Studio or Client. Open the %s side, sync and try again."
+            % (project_name, label(source), (CLIENT if side == STUDIO else STUDIO).capitalize())
+        )
+    return _usable(source)
+
+
+def _usable(source):
+    if source.problem:
+        raise BridgeError(source.problem)
+    return source
 
 
 # ---------------------------------------------------------------------------
@@ -583,18 +682,43 @@ def _project_from_path(path):
     return match.group(1) if match else ""
 
 
+def _check_filemanagers3_side(side, installed, **host):
+    """
+    FileManager S3 habilita solo los lados que tienen claves de Wasabi en esta
+    PC. Si se le pide otro, usa el que tiene sin avisar: aca se corta antes.
+    """
+    with_keys = set()
+    for source in installed:
+        config = _read_profile(source, **host)
+        section = config.get("Wasabi") if isinstance(config, dict) else None
+        if isinstance(section, dict) and all(
+            str(section.get(key) or "").strip() for key in ("AccessKey", "SecretKey")
+        ):
+            with_keys.add(source.spec.edition)
+    if with_keys and side not in with_keys:
+        raise BridgeError(
+            "FileManager S3 has no Wasabi access for the %s side on this computer.\n"
+            "Open that side in ShotSync, sign in and try again.\n"
+            "Nothing was requested." % side.capitalize()
+        )
+
+
 def resolve_download(target, paths, system=None, env=None, home=None, resolve=None):
     """
-    `(app, context)` con que se bajan estas rutas, sin salir de su lado.
+    `(app, context)` con que se bajan estas rutas, sin salir de su lado. El lado
+    se dice siempre que se sabe: sin el, la app usaria uno por su cuenta.
 
-    Un proyecto que no esta en ninguna base local se pide como siempre, con
-    la app elegida al abrir: sin base no hay lado client que confundir.
+    Un proyecto que no esta en ninguna base local se pide en Studio solo si el
+    archivo esta en el disco de Studio. En una PC sin ninguna app que trabaje en
+    Client no hay lado que confundir, y se pide como siempre.
     """
     host = {"system": system, "env": env, "home": home}
     installed = installed_sources(resolve=resolve, **host)
-    editions = {s.spec.edition: s for s in installed[::-1] if s.db_path}
-    if not any(s.db_path and s.spec.edition == CLIENT for s in installed):
+    if not any(s.spec.edition == CLIENT for s in installed):
         return target.app, None
+    counted = _sources_with_drive(
+        installed, _sources_that_count(installed, _preference(env))
+    )
 
     chosen = {}
     for path in paths:
@@ -602,8 +726,8 @@ def resolve_download(target, paths, system=None, env=None, home=None, resolve=No
             source = resolve_source(
                 _project_from_path(path), path, resolve=resolve, **host
             )
-        except ProjectNotFound:
-            if _edition_from_path(path, editions, **host) == CLIENT:
+        except (NoLocalData, ProjectNotFound):
+            if _sides_from_path(path, counted, **host) != ({STUDIO}, set()):
                 raise
             source = None
         chosen[source.spec if source else None] = source
@@ -613,13 +737,25 @@ def resolve_download(target, paths, system=None, env=None, home=None, resolve=No
             "The selection mixes Studio and Client files. Download them separately.\n"
             "Nothing was requested."
         )
-    if sides != {CLIENT}:
-        return target.app, None
+    side = sides.pop() if sides else STUDIO
+    for source in chosen.values():
+        # Sin la configuracion de Client, FileManager S3 no lo tiene habilitado
+        # y contesta por Studio sin avisar.
+        if side == CLIENT and not _has_config(source, **host):
+            raise BridgeError(
+                "%s is not set up on this computer. Open it, sign in and try again.\n"
+                "Nothing was requested." % label(source)
+            )
     if target.kind == "filemanagers3":
-        return target.app, CLIENT
+        _check_filemanagers3_side(side, installed, **host)
+        return target.app, side
+    if side == STUDIO:
+        same = (s for s in installed if s.app.executable == target.app.executable)
+        return target.app, next((s.context for s in same), "") or None
     if len(chosen) > 1:
         raise BridgeError(
             "The selection mixes projects of %s. Download them separately.\n"
             "Nothing was requested." % " and ".join(sorted(s.name for s in chosen))
         )
-    return next(iter(chosen.values())).app, None
+    source = next(iter(chosen.values()))
+    return source.app, source.context or None

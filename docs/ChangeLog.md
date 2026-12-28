@@ -2,6 +2,10 @@
 
 ## v2.68
 
+- **Los proyectos de Client de la ShotSync única salían por Studio.** Desde la 1.12 hay un solo `ShotSync.exe` y el lado se pide con `--context`, pero `resolve_lga_app()` seguía buscando `ShotSync_Client.exe`: sin él, el lado Client no existía, y un plano que está en los dos bajaba los cuadros de Studio al disco de Client. Las notas y Show in Flow leían la base equivocada. `LGA_ShotSync_Bridge` v1.01 arma el lado Client con la misma app, su base `cacheClient` y su perfil, y Download manda siempre `--context`, también en Studio. Studio ya no sale por descarte: si falta la base o el disco del otro lado, si esa ShotSync es anterior a la 1.12 o si FileManager S3 no tiene claves de ese lado, avisa y no pide nada. PipeSync vieja al lado no cambia la elección. Pruebas nuevas en `tests/test_shotsync_integration.py`.
+
+[ ToolPack - Los proyectos de Client usan el lado Client de ShotSync ]
+
 - **Con ShotSync, los artistas comentan en sus shots desde Show Flow Notes.** El botón Add Comment salía sólo para una lista de roles copiada en `LGA_ShotSync_Bridge`, así que un artista no lo veía aunque el servidor sí lo dejara. La lista se borró: con ShotSync el botón sale siempre y decide el servidor. Al abrir el diálogo, `check_shot()` le pide en segundo plano la lista de versiones del shot, que pasa por el mismo control que una nota nueva; si la rechaza, un aviso lo explica antes de escribir. `submit_comment()` repite la consulta antes de subir adjuntos. La nota va siempre con su `shot_id` y siempre interna. Con PipeSync no cambia nada. Probado con ShotSync Client 1.10 y 1.11 contra un servidor local.
 
 [ ShowFlowNotes - Los artistas comentan en sus shots con ShotSync ]
