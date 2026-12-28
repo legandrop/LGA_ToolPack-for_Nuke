@@ -4,6 +4,47 @@
   "name": "LGA ToolPack",
   "versions": [
     {
+      "version": "2.68",
+      "items": [
+        {
+          "kind": "new",
+          "text": "Show Flow Notes, Show in Flow y Download del Media Manager funcionan con ShotSync, y cada proyecto usa su lado, Studio o Client, sin importar cuál estés viendo en la app. Si no se puede saber de cuál es, avisan y no bajan nada. Si todavía usás PipeSync, siguen andando igual."
+        },
+        {
+          "kind": "new",
+          "text": "Con ShotSync, los artistas también pueden usar Add Comment en Show Flow Notes, en los shots que tienen asignados. La nota es siempre interna."
+        },
+        {
+          "kind": "improved",
+          "text": "Show Flow Notes muestra también las respuestas de cada comentario, y el título de la ventana dice de qué app salen los datos."
+        },
+        {
+          "kind": "fixed",
+          "text": "Cancelar la ventana de Write Presets ya no deja pasos en el historial de undo: el primer undo deshace lo último que hiciste en Nuke."
+        },
+        {
+          "kind": "fixed",
+          "text": "En Write Presets, Naming Segments ya no mete la extensión del archivo original en el nombre del render, así podés incluir el último bloque del nombre sin que aparezca, por ejemplo, un \".mov\" en el medio."
+        },
+        {
+          "kind": "improved",
+          "text": "Collect del Media Manager avisa cuántos archivos y carpetas hay en la carpeta de destino cuando no está vacía, así ves antes de copiar que lo que ya estaba ahí va a aparecer mezclado con lo colectado."
+        },
+        {
+          "kind": "fixed",
+          "text": "El Shift+click de Snapshot Gallery trae FrameRev al frente y con el foco, en vez de abrirlo detrás de Nuke.",
+          "platform": [
+            "win"
+          ]
+        },
+        {
+          "kind": "fixed",
+          "text": "Show Flow Notes encuentra los shots cuyo nombre tiene un solo bloque de descripción o una descripción que empieza con un número."
+        }
+      ],
+      "date": "2026-12-28"
+    },
+    {
       "version": "2.67",
       "items": [
         {

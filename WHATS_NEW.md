@@ -1,5 +1,16 @@
 # What's new in LGA ToolPack
 
+## v2.68 (2026-12-28)
+
+- **New:** Show Flow Notes, Show in Flow y Download del Media Manager funcionan con ShotSync, y cada proyecto usa su lado, Studio o Client, sin importar cuál estés viendo en la app. Si no se puede saber de cuál es, avisan y no bajan nada. Si todavía usás PipeSync, siguen andando igual.
+- **New:** Con ShotSync, los artistas también pueden usar Add Comment en Show Flow Notes, en los shots que tienen asignados. La nota es siempre interna.
+- **Improved:** Show Flow Notes muestra también las respuestas de cada comentario, y el título de la ventana dice de qué app salen los datos.
+- **Improved:** Collect del Media Manager avisa cuántos archivos y carpetas hay en la carpeta de destino cuando no está vacía, así ves antes de copiar que lo que ya estaba ahí va a aparecer mezclado con lo colectado.
+- **Fixed:** Cancelar la ventana de Write Presets ya no deja pasos en el historial de undo: el primer undo deshace lo último que hiciste en Nuke.
+- **Fixed:** En Write Presets, Naming Segments ya no mete la extensión del archivo original en el nombre del render, así podés incluir el último bloque del nombre sin que aparezca, por ejemplo, un ".mov" en el medio.
+- **Fixed:** El Shift+click de Snapshot Gallery trae FrameRev al frente y con el foco, en vez de abrirlo detrás de Nuke. (Windows only)
+- **Fixed:** Show Flow Notes encuentra los shots cuyo nombre tiene un solo bloque de descripción o una descripción que empieza con un número.
+
 ## v2.67 (2026-10-08)
 
 - **Improved:** Write Presets loads the shot's look files correctly with the OCIO v2 configs that ship with Nuke 17, uses the shot's .cube LUT when there is no .clf, and warns when a look file can't be loaded.
