@@ -9,6 +9,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Show in Flow, Show Flow Notes y Add Comment encuentran el shot cuando el nombre del script lleva el código del vendor y el del shot no.
 
 ## v2.68
 - [new] Show Flow Notes, Show in Flow y Download del Media Manager funcionan con ShotSync, y cada proyecto usa su lado, Studio o Client, sin importar cuál estés viendo en la app. Si no se puede saber de cuál es, avisan y no bajan nada. Si todavía usás PipeSync, siguen andando igual.

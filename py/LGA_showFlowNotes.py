@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_showFlowNotes v1.10 | Lega
+  LGA_showFlowNotes v1.11 | Lega
 
   Muestra informacion del shot y notas/versiones desde la DB local de
   ShotSync o PipeSync, la que corresponda al proyecto y a la edicion.
@@ -15,6 +15,7 @@ ____________________________________________________________________
     LGA_ShotSync_Bridge.py           de que app sale el shot (compartido
                                      con Show in Flow y Media Manager)
 
+  v1.11: Encuentra el shot cuando el render lleva el vendor y el shot no.
   v1.10: Funciona con ShotSync: LGA_ShotSync_Bridge decide de que app y de
          que edicion (Studio o Client) sale el proyecto, sin rutas fijas, y
          el titulo de la ventana dice cual es. Muestra las respuestas de
@@ -236,6 +237,7 @@ debug_print("Importing LGA_NKS_Flow_NamingUtils.")
 try:
     from LGA_NKS_Flow_NamingUtils import (
         extract_shot_code,
+        shot_code_candidates,
         extract_project_name,
         clean_base_name,
         extract_task_name,
@@ -920,14 +922,17 @@ class ShotGridManager:
         return cur.fetchone()
 
     def find_shot(self, project_name, shot_code):
+        codes = shot_code_candidates(shot_code)
         cur = self.conn.cursor()
         cur.execute(
             """
             SELECT s.*, p.project_sg_id, p.project_name FROM shots s
             JOIN projects p ON s.project_id = p.id
-            WHERE LOWER(p.project_name) = LOWER(?) AND LOWER(s.shot_name) = LOWER(?)
+            WHERE LOWER(p.project_name) = LOWER(?)
+              AND LOWER(s.shot_name) IN (LOWER(?), LOWER(?))
+            ORDER BY LENGTH(s.shot_name) DESC
             """,
-            (project_name, shot_code),
+            (project_name, codes[0], codes[-1]),
         )
         shot = cur.fetchone()
         if not shot:

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_NamingUtils v1.15 | Lega
+  LGA_NKS_Flow_NamingUtils v1.16 | Lega
 
   Utilidades para detectar y extraer información de nombres de archivos/shots
   Compatible con estos sistemas de nomenclatura:
@@ -156,6 +156,21 @@ def extract_shot_code(base_name):
     """
     shot_parts, _ = _analyze_shotname(base_name)
     return "_".join(shot_parts)
+
+
+def shot_code_candidates(shot_code):
+    """
+    Nombres con los que buscar el shot en la base, el exacto primero.
+
+    Hay proyectos donde el vendor va en el render y no en el shot
+    (PROJB_010_020_VEN_comp es del shot PROJB_010_020). El nombre del archivo no
+    alcanza para saberlo: si con el ultimo bloque no existe, se prueba sin el.
+    """
+    parts = str(shot_code or "").strip().split("_")
+    codes = ["_".join(parts)]
+    if len(parts) > _BASE_BLOCKS and parts[-1].isalnum() and parts[-1].isupper():
+        codes.append("_".join(parts[:-1]))
+    return codes
 
 
 def extract_project_name(base_name):

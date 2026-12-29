@@ -1,5 +1,11 @@
 # ChangeLog
 
+## v2.69
+
+- **Show in Flow y Show Flow Notes no encontraban el shot si el render llevaba el vendor y el shot no.** Con `PROJB_010_020_VEN_comp_v001.nk` buscaban el shot `PROJB_010_020_VEN`, que en esos proyectos no existe, y Add Comment tampoco se podía usar. El nombre del archivo es igual al de un proyecto que sí lleva el vendor en el shot, así que ahora decide la base: `shot_code_candidates()` (`LGA_NKS_Flow_NamingUtils` v1.16) da el nombre exacto y, si termina en un bloque en mayúsculas, también el que no lo lleva, y `find_local_task()` y `find_shot()` prueban los dos, el exacto primero.
+
+[ ToolPack - Encontrar el shot cuando el vendor va sólo en el render ]
+
 ## v2.68
 
 - **Los proyectos de Client de la ShotSync única salían por Studio.** Desde la 1.12 hay un solo `ShotSync.exe` y el lado se pide con `--context`, pero `resolve_lga_app()` seguía buscando `ShotSync_Client.exe`: sin él, el lado Client no existía, y un plano que está en los dos bajaba los cuadros de Studio al disco de Client. Las notas y Show in Flow leían la base equivocada. `LGA_ShotSync_Bridge` v1.01 arma el lado Client con la misma app, su base `cacheClient` y su perfil, y Download manda siempre `--context`, también en Studio. Studio ya no sale por descarte: si falta la base o el disco del otro lado, si esa ShotSync es anterior a la 1.12 o si FileManager S3 no tiene claves de ese lado, avisa y no pide nada. PipeSync vieja al lado no cambia la elección. Pruebas nuevas en `tests/test_shotsync_integration.py`.

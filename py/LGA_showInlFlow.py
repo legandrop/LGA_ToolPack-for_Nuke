@@ -1,10 +1,11 @@
 """
 _____________________________________________________________________________________________________
 
-  LGA_showInFlow v2.53 | Lega
+  LGA_showInFlow v2.54 | Lega
   Abre la pagina web de la task del shot, en ShotSync o en Flow segun de
   donde salga el proyecto, a partir del nombre del script activo.
 
+  v2.54: Encuentra el shot cuando el script lleva el vendor y el shot no.
   v2.53: Funciona con ShotSync. LGA_ShotSync_Bridge decide de que app y de
          que edicion sale el proyecto. Con ShotSync abre su pagina, sin
          credenciales; con PipeSync Client, el Flow de ese perfil y no el del
@@ -288,6 +289,10 @@ def find_local_task(db_path, project_name, shot_code, task_name="comp"):
     tiene tasks, o None si el shot no esta. Sin la task pedida va la de comp,
     y si tampoco hay, la primera.
     """
+    _ensure_toolpack_py_path()
+    from LGA_NKS_Flow_NamingUtils import shot_code_candidates
+
+    codes = shot_code_candidates(shot_code)
     with sqlite3.connect(db_path, timeout=2.0) as conn:
         conn.row_factory = sqlite3.Row
         shot = conn.execute(
@@ -295,10 +300,12 @@ def find_local_task(db_path, project_name, shot_code, task_name="comp"):
             SELECT s.id, s.shot_sg_id
             FROM shots s
             JOIN projects p ON s.project_id = p.id
-            WHERE LOWER(p.project_name) = LOWER(?) AND LOWER(s.shot_name) = LOWER(?)
+            WHERE LOWER(p.project_name) = LOWER(?)
+              AND LOWER(s.shot_name) IN (LOWER(?), LOWER(?))
+            ORDER BY LENGTH(s.shot_name) DESC
             LIMIT 1
             """,
-            (str(project_name or "").strip(), str(shot_code or "").strip()),
+            (str(project_name or "").strip(), codes[0], codes[-1]),
         ).fetchone()
         if not shot:
             return None
